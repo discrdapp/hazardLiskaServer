@@ -1,2 +1,19 @@
-# .gitignore
 node_modules/
+.env*
+*.db*
+.venv/
+.python/
+.tools/
+__pycache__/
+*.pyc
+
+*.onnx
+*.npz
+*.pt
+livefelt/services/vision/*
+!livefelt/services/vision/__init__.py
+!livefelt/services/vision/card_back.py
+!livefelt/services/vision/class_map.py
+!livefelt/services/vision/detector.py
+!livefelt/services/vision/quality.py
+!livefelt/services/vision/tracker.py

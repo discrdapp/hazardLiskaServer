@@ -2,25 +2,47 @@ const express = require('express')
 const cors = require('cors')
 const { WebSocketServer, WebSocket } = require('ws')
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb')
-const bcrypt = require('bcrypt')
 const jwt = require('jsonwebtoken')
 require('dotenv').config()
+if(process.env.RENDER === 'true') require('./render-engine.cjs')()
 
 const uri = process.env.MONGO_URI
+if (!uri || !process.env.JWT_SECRET || !process.env.WALLET_SERVICE_KEY) {
+  console.error('Missing MONGO_URI, JWT_SECRET or WALLET_SERVICE_KEY. For local play run npm run local.')
+  process.exit(1)
+}
 
 const app = express()
+const authorizeSocket = require('./socket-access')(app)
 const PORT = process.env.PORT || 5000
 const SPIN_INTERVAL = 15000
 const SPINNING_TIME = 5000 // 5 seconds for spinning phase
 
-app.use(cors())
-app.use(express.json())
-
-const server = app.listen(PORT, () => {
-	console.log(`Server is running on ${PORT}`)
+const {mountWallet, changeBalance, ownerOnly} = require('./wallet')
+const server = require('node:http').createServer(app)
+const wss = new WebSocketServer({noServer:true})
+const proxy = require('http-proxy').createProxyServer({
+  target:process.env.BLACKJACK_API || 'http://127.0.0.1:8105', ws:true
 })
-
-const wss = new WebSocketServer({ server })
+proxy.on('error', (_, req, res) => {
+  if (typeof res.writeHead === 'function' && !res.headersSent) res.writeHead(503)
+  res.end()
+})
+// Proxy the untouched body (including uploads), before express.json consumes it.
+app.use((req,res,next) => {
+  if (process.env.RENDER && req.path.startsWith('/internal/') && !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return res.sendStatus(404)
+  if (!req.path.startsWith('/api/v1/')) return next()
+  res.set('Cache-Control','private, no-store')
+  if (/^\/api\/v1\/auth\/(guest|login|register)\/?$/i.test(req.path)) return res.sendStatus(403)
+  proxy.web(req,res)
+})
+server.on('upgrade',(req,socket,head) => {
+  if (!authorizeSocket(req)) return socket.destroy()
+  if (req.url.startsWith('/ws/')) return proxy.ws(req,socket,head)
+  wss.handleUpgrade(req,socket,head, ws => wss.emit('connection',ws,req))
+})
+app.use(cors(process.env.RENDER ? {origin:process.env.PUBLIC_BASE_URL} : {}))
+app.use(express.json())
 
 let currentNumber = 0
 let timeToSpin = SPIN_INTERVAL
@@ -29,9 +51,12 @@ let bets = []
 let spinning = false
 let processing = false
 let winningBets = [] // Array to store winning bets
-let battlesArray = []
 
-const clients = new Map() // Map to store clients by ID
+
+// --- In-memory active events store ---
+let activeEvents = []
+
+
 
 const broadcast = data => {
 	const payload = JSON.stringify(data)
@@ -49,46 +74,28 @@ const broadcast = data => {
 	})
 }
 
+let accountStore
 wss.on('connection', ws => {
-	console.log('Client connected')
-
-	// For this example, assume the client sends an ID on connection
-	ws.on('message', message => {
-		const { id } = JSON.parse(message)
-		if (id) {
-			clients.set(id, ws)
-			ws.send(JSON.stringify({ message: 'Welcome!' }))
-		}
-	})
-
-	ws.on('close', () => {
-		console.log('Client disconnected')
-		// Remove client from map when disconnected
-		clients.forEach((client, id) => {
-			if (client === ws) {
-				clients.delete(id)
-			}
-		})
-	})
+  ws.on('error', () => ws.terminate())
+  ws.on('message', async raw => {
+    try {
+      const { token } = JSON.parse(raw)
+      if (!token) return
+      const {id} = jwt.verify(token,process.env.JWT_SECRET,{algorithms:['HS256']})
+      ws.accountId = id
+      const current = await accountStore.findOne({_id:new ObjectId(id)}, {projection:{balance:1}})
+      if (current && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({type:'updateBalance',newBalance:current.balance}))
+      }
+    } catch { ws.close(1008) }
+  })
 })
 
-const sendMessageToUsers = (userIds, message) => {
-	userIds.forEach(userId => {
-		const userWs = clients.get(userId)
-		if (userWs) {
-			if (userWs.readyState === WebSocket.OPEN) {
-				userWs.send(JSON.stringify(message), err => {
-					if (err) {
-						console.error(`Error sending message to user ${userId}:`, err)
-					}
-				})
-			} else {
-				console.warn(`User ${userId} is not ready.`)
-			}
-		} else {
-			console.warn(`No WebSocket found for user ${userId}.`)
-		}
-	})
+const sendMessageToUsers = (ids, message) => {
+  const targets = new Set(ids.map(String))
+  for (const ws of wss.clients) {
+    if (ws.readyState === WebSocket.OPEN && targets.has(ws.accountId)) ws.send(JSON.stringify(message))
+  }
 }
 
 // Health check endpoint for UptimeRobot
@@ -111,99 +118,21 @@ async function connectToMongoDB() {
 		console.log('Connected to MongoDB')
 		const db = client.db('hazardLiska')
 		const usersCollection = db.collection('users')
+        accountStore = usersCollection
 		const inventoryCollection = db.collection('inventory')
 		const casesCollection = db.collection('cases')
-		const battlesHistoryCollection = db.collection('battlesHistory')
-		const skinsCollection = db.collection('skins')
 
-		// Register route
-		app.post('/register', async (req, res) => {
-			const { username, email, password, role = 'user', profileImage = '/defaultpfp.png' } = req.body
-			try {
-				const normalizedEmail = email.toLowerCase()
-				const userExists = await usersCollection.findOne({ email: normalizedEmail })
-				if (userExists) {
-					return res.status(400).json({ message: 'Email already in use' })
-				}
-				const hashedPassword = await bcrypt.hash(password, 10)
-				const newUser = {
-					username,
-					email: normalizedEmail,
-					password: hashedPassword,
-					balance: 0,
-					role,
-					exp: 0, // Initialize EXP
-					level: 1, // Initialize level
-					profileImage, // Include profileImage
-					createdAt: new Date(),
-					inventory: [],
-				}
-				const result = await usersCollection.insertOne(newUser)
-				const token = jwt.sign({ id: result.insertedId, role: newUser.role }, process.env.JWT_SECRET, {
-					expiresIn: '7d',
-				})
-				res.status(201).json({ message: 'User registered successfully', token })
-			} catch (error) {
-				res.status(500).json({ message: 'Error registering user', error: error.message })
-			}
-		})
 
-		// Login route
-		app.post('/login', async (req, res) => {
-			const { email, password } = req.body
-			try {
-				const normalizedEmail = email.toLowerCase()
-				const user = await usersCollection.findOne({ email: normalizedEmail })
-				if (!user) {
-					return res.status(400).json({ message: 'User not found' })
-				}
-				const isMatch = await bcrypt.compare(password, user.password)
-				if (!isMatch) {
-					return res.status(400).json({ message: 'Invalid password' })
-				}
-				const token = jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' })
-				res.json({
-					message: 'Login successful',
-					token,
-					user: {
-						username: user.username,
-						balance: user.balance,
-						role: user.role,
-						exp: user.exp,
-						level: user.level,
-						profileImage: user.profileImage,
-					},
-				})
-			} catch (error) {
-				res.status(500).json({ message: 'Error logging in', error: error.message })
-			}
-		})
-
-		// User details route
-		app.get('/user/:id', async (req, res) => {
-			const userId = req.params.id
-			try {
-				const user = await usersCollection.findOne({ _id: new ObjectId(userId) })
-				if (!user) {
-					return res.status(404).json({ message: 'User not found' })
-				}
-				res.json({
-					id: user._id,
-					username: user.username,
-					balance: user.balance,
-					role: user.role,
-					exp: user.exp,
-					level: user.level,
-					profileImage: user.profileImage,
-				})
-			} catch (error) {
-				res.status(500).json({ message: 'Error fetching user details', error: error.message })
-			}
-		})
+		require('./accounts')(app, usersCollection)
+        const showcase = require('./showcase')(app, db)
+        app.use('/admin', showcase.admin)
+        mountWallet(app, usersCollection, sendMessageToUsers)
 
 		// Place bet route
 		app.post('/bet', async (req, res) => {
-			const { token, color, amount } = req.body
+			const { token, color } = req.body
+            const amount = Number(req.body.amount)
+            if (!['red','black','green'].includes(color) || !Number.isFinite(amount)) return res.sendStatus(400)
 			try {
 				const decoded = jwt.verify(token, process.env.JWT_SECRET)
 
@@ -233,7 +162,13 @@ async function connectToMongoDB() {
 					return res.status(400).json({ message: 'Bet cannot be below 0' })
 				}
 
-				// Check if the user already bet on the same color
+				const newBalance = await changeBalance(usersCollection,user._id,-amount)
+                if (newBalance == null) return res.status(400).json({message:'Insufficient balance'})
+                if (spinning || processing) {
+                    await changeBalance(usersCollection,user._id,amount)
+                    return res.status(409).json({message:'Bets closed'})
+                }
+                // Check if the user already bet on the same color
 				const existingBet = bets.find(bet => bet.userId.equals(user._id) && bet.color === color)
 
 				if (existingBet) {
@@ -252,10 +187,7 @@ async function connectToMongoDB() {
 					})
 				}
 
-				const newBalance = parseFloat((user.balance - amount).toFixed(2))
-
-				// Use $set to update the balance
-				await usersCollection.updateOne({ _id: user._id }, { $set: { balance: newBalance } })
+				
 
 				const updatedUser = await addExp(user._id, amount)
 
@@ -376,10 +308,7 @@ async function connectToMongoDB() {
 				if (bet.color === winningColor) {
 					const payoutMultiplier = bet.color === 'green' ? 14 : 2
 					const payout = bet.amount * payoutMultiplier
-					const newBalance = parseFloat((user.balance + payout).toFixed(2))
-
-					// Use $set to update the balance
-					await usersCollection.updateOne({ _id: user._id }, { $set: { balance: newBalance } })
+					const newBalance = await changeBalance(usersCollection,user._id,payout)
 
 					// Prepare the winning bet object to broadcast
 					winningBets.push({ userId: user._id, balance: newBalance })
@@ -433,7 +362,9 @@ async function connectToMongoDB() {
 				res.status(500).json({ error: 'Internal Server Error' })
 			}
 		})
-		app.post('/uploadCase', async (req, res) => {
+		app.post('/uploadCase', showcase.admin, async (req, res) => {
+            const artwork=showcase.background(req.body.artwork)
+            if(req.body.artwork&&!artwork)return res.sendStatus(400)
 			const { name, type, image, skins } = req.body
 
 			try {
@@ -457,6 +388,7 @@ async function connectToMongoDB() {
 				}
 
 				const newCase = {
+                    ...(artwork?{artwork}:{}),
 					name,
 					type,
 					image,
@@ -472,6 +404,65 @@ async function connectToMongoDB() {
 			}
 		})
 
+		const RAINBOW_BOOST_MULTIPLIER = 1.3
+		const CHANCE_REDUCTION_THRESHOLD = 1050.0
+
+		const applyRainbowBoost = (skins, activeEvents) => {
+			const isRainbowActive = activeEvents.some(event => event.name === 'rainbow')
+
+			if (!isRainbowActive) {
+				return skins
+			}
+
+			// 1. Create a working copy of the skins (maintains user profitability goal)
+			const newSkins = skins.map(skin => ({ ...skin }))
+
+			// 2. Separate skins based on the working copy
+			const cheapSkins = newSkins.filter(skin => skin.estimatedPriceSkin < CHANCE_REDUCTION_THRESHOLD)
+			const valuableSkins = newSkins.filter(skin => skin.estimatedPriceSkin >= CHANCE_REDUCTION_THRESHOLD)
+
+			// 3. CRITICAL EARLY EXIT CHECK:
+			if (cheapSkins.length === 0 || valuableSkins.length === 0) {
+				return newSkins
+			}
+
+			// 5. Calculations for transfer
+			const totalCheapChance = cheapSkins.reduce((sum, skin) => sum + skin.chance, 0)
+			const totalValuableChance = valuableSkins.reduce((sum, skin) => sum + skin.chance, 0)
+
+			// The total probability mass to be transferred from cheap skins.
+			// (This is what makes the event user-profitable/site-unprofitable)
+			const probabilityMassToTransfer = totalCheapChance * (RAINBOW_BOOST_MULTIPLIER - 1)
+
+			// 6. Apply the reduction to cheap skins
+			let totalReductionApplied = 0
+
+			for (const skin of newSkins) {
+				if (skin.estimatedPriceSkin < CHANCE_REDUCTION_THRESHOLD) {
+					const reductionRatio = skin.chance / totalCheapChance
+					const reduction = probabilityMassToTransfer * reductionRatio
+
+					const newChance = Math.max(0.0001, skin.chance - reduction)
+
+					totalReductionApplied += skin.chance - newChance
+					skin.chance = newChance // Precision kept here!
+				}
+			}
+
+			// 7. Apply the boost to valuable skins (receiving the transferred mass)
+			for (const skin of newSkins) {
+				if (skin.estimatedPriceSkin >= CHANCE_REDUCTION_THRESHOLD) {
+					const boostRatio = skin.chance / totalValuableChance
+					const boost = totalReductionApplied * boostRatio
+					skin.chance += boost // Precision kept here!
+				}
+			}
+
+			// 8. ❌ REMOVED: No internal rounding. Precision is maintained for roll logic.
+
+			return newSkins // Return the high-precision adjusted skins
+		}
+
 		app.get('/cases', async (req, res) => {
 			try {
 				const cases = await casesCollection.find({}).toArray()
@@ -481,20 +472,64 @@ async function connectToMongoDB() {
 			}
 		})
 
+		// Route to get a specific case's details
 		app.get('/cases/:caseId', async (req, res) => {
 			const { caseId } = req.params
+
 			try {
+				// 1. Fetch the original case data
 				const caseDetail = await casesCollection.findOne({ _id: new ObjectId(caseId) })
+
 				if (!caseDetail) {
 					return res.status(404).json({ success: false, message: 'Case not found' })
 				}
-				res.status(200).json(caseDetail)
+
+				// 2. 🆕 Apply the Rainbow Boost to the skins array
+				// NOTE: We create a copy of the caseDetail before modification.
+				const design = await db.collection('catalogueSettings').findOne({_id:'home'},{projection:{['art.'+caseId]:1}})
+                const responseCaseDetail = { ...caseDetail, artwork:design?.art?.[caseId] || caseDetail.artwork }
+
+				// Assuming 'activeEvents' is globally accessible on your server
+				// and 'applyRainbowBoost' is the helper function you refined earlier.
+				responseCaseDetail.skins = applyRainbowBoost(caseDetail.skins, activeEvents)
+
+				// 🆕 Add the rounding loop for DISPLAY ONLY (Step 8 from previous response)
+				for (const skin of responseCaseDetail.skins) {
+					// Round to 4 decimal places for display, keep as a number type
+					skin.chance = parseFloat(skin.chance.toFixed(4))
+				}
+
+				// 3. Send the updated details back
+				res.status(200).json(responseCaseDetail)
 			} catch (error) {
+				// Log the error for debugging
+				console.error('Error fetching case detail:', error)
 				res.status(500).json({ success: false, message: 'Error fetching case detail', error: error.message })
 			}
 		})
+        const wins = db.collection('recentWins')
+        const publishWins = async entries => {
+          try {
+            const rows = entries.map(({item,caseId,cost}) => ({
+              _id:new ObjectId(), caseId, name:item.name, image:item.image, rarity:item.rarity,
+              price:item.price, multiple:cost>0 ? item.price/cost : 0
+            }))
+            if (!rows.length) return
+            await wins.insertMany(rows)
+            broadcast({action:'recentWins', rows:rows.reverse().slice(0,100)})
+            const cutoff = await wins.find().sort({_id:-1}).skip(1999).limit(1).next()
+            if (cutoff) await wins.deleteMany({_id:{$lt:cutoff._id}})
+          } catch (error) { console.error('Win feed',error.message) }
+        }
+        app.get('/recent-wins',async(req,res)=>{
+          try {
+            const rows = await Promise.all([0,2,10].map(multiple=>
+              wins.find({multiple:{$gte:multiple}}).sort({_id:-1}).limit(24).toArray()))
+            res.json(rows)
+          } catch {res.sendStatus(503)}
+        })
 		// Route to open a case
-		app.post('/cases/:caseId/open', async (req, res) => {
+		app.post('/cases/:caseId/open', ownerOnly, async (req, res) => {
 			const { caseId } = req.params
 			const { userId, numCases } = req.body
 			const inventoryCollection = db.collection('inventory')
@@ -510,7 +545,8 @@ async function connectToMongoDB() {
 
 				// Extract case price
 				const casePrice = caseData.casePrice
-				const totalCost = casePrice * numCases
+				if (!Number.isSafeInteger(numCases) || numCases < 1 || numCases > 100 || !(casePrice >= 0)) return res.sendStatus(400)
+                const totalCost = Math.round(casePrice * numCases * 100) / 100
 
 				// Find the user and check if they have enough balance
 				const user = await usersCollection.findOne({ _id: new ObjectId(userId) })
@@ -522,15 +558,17 @@ async function connectToMongoDB() {
 				}
 
 				// Deduct the cost from the user's balance
-				const newBalance = user.balance - totalCost
-				await usersCollection.updateOne({ _id: new ObjectId(userId) }, { $set: { balance: newBalance } })
+				const newBalance = await changeBalance(usersCollection,userId,-totalCost)
+                if (newBalance == null) return res.status(400).json({message:'Insufficient balance'})
 
 				// Add EXP and check for level up
 				const updatedUser = await addExp(userId, totalCost)
 
 				// Process skins
-				const skins = caseData.skins
+				let skins = caseData.skins
 				const wonSkins = []
+
+				skins = applyRainbowBoost(skins, activeEvents)
 
 				for (let i = 0; i < numCases; i++) {
 					// Calculate total chances
@@ -577,7 +615,7 @@ async function connectToMongoDB() {
 					timestamp: new Date(),
 				}
 				await transactionsCollection.insertOne(transaction)
-
+                await publishWins(wonSkins.map(item=>({item,caseId,cost:casePrice})))
 				res.status(200).json({
 					success: true,
 					skins: wonSkins,
@@ -589,7 +627,7 @@ async function connectToMongoDB() {
 				res.status(500).json({ success: false, message: 'Error opening case', error: error.message })
 			}
 		})
-		app.post('/user/:userId/sell', async (req, res) => {
+		app.post('/user/:userId/sell', ownerOnly, async (req, res) => {
 			const { userId } = req.params
 			const { skinId } = req.body // ID of the skin to sell
 			const usersCollection = db.collection('users')
@@ -605,19 +643,13 @@ async function connectToMongoDB() {
 				}
 
 				// Find the skin in the inventory collection
-				const skin = await inventoryCollection.findOne({ _id: new ObjectId(skinId), userId: new ObjectId(userId) })
+				const skin = await inventoryCollection.findOneAndDelete({ _id: new ObjectId(skinId), userId: new ObjectId(userId) })
 				if (!skin) {
 					return res.status(404).json({ message: 'Skin already sold or not found in inventory' })
 				}
 
 				// Calculate new balance
-				const newBalance = user.balance + skin.price
-
-				// Update the user's balance
-				await usersCollection.updateOne({ _id: new ObjectId(userId) }, { $set: { balance: newBalance } })
-
-				// Remove the skin from the inventory collection
-				await inventoryCollection.deleteOne({ _id: new ObjectId(skinId) })
+				const newBalance = await changeBalance(usersCollection,userId,Number(skin.price))
 
 				// Check the number of entries in inventoryHistory for the user
 				const historyCount = await inventoryHistoryCollection.countDocuments({ userId: new ObjectId(userId) })
@@ -651,7 +683,7 @@ async function connectToMongoDB() {
 			}
 		})
 
-		app.post('/user/:userId/sellAll', async (req, res) => {
+		app.post('/user/:userId/sellAll', ownerOnly, async (req, res) => {
 			const { userId } = req.params
 			const { skins } = req.body // Array of skin IDs to sell
 			const usersCollection = db.collection('users')
@@ -670,24 +702,16 @@ async function connectToMongoDB() {
 				const skinIdsToSell = skins.map(id => new ObjectId(id))
 
 				// Find all the skins in the inventory collection
-				const skinsToSell = await inventoryCollection
-					.find({ _id: { $in: skinIdsToSell }, userId: new ObjectId(userId) })
-					.toArray()
-				if (skinsToSell.length === 0) {
-					return res.status(404).json({ message: 'Skins already sold or not found in inventory' })
-				}
+				const skinsToSell = []
+                for (const _id of skinIdsToSell) {
+                    const skin = await inventoryCollection.findOneAndDelete({_id,userId:user._id})
+                    if (skin) skinsToSell.push(skin)
+                }
+                if (!skinsToSell.length) return res.sendStatus(404)
+                const totalSellPrice = skinsToSell.reduce((sum,skin)=>sum+Number(skin.price),0)
+                const newBalance = await changeBalance(usersCollection,userId,totalSellPrice)
 
-				// Calculate total sell price
-				const totalSellPrice = skinsToSell.reduce((sum, skin) => sum + skin.price, 0)
-				const newBalance = user.balance + totalSellPrice
-
-				// Update the user's balance
-				await usersCollection.updateOne({ _id: new ObjectId(userId) }, { $set: { balance: newBalance } })
-
-				// Remove the skins from the inventory collection
-				await inventoryCollection.deleteMany({ _id: { $in: skinIdsToSell } })
-
-				// Check the number of entries in inventoryHistory for the user
+                // Check the number of entries in inventoryHistory for the user
 				const historyCount = await inventoryHistoryCollection.countDocuments({ userId: new ObjectId(userId) })
 
 				// Remove oldest entries if the count will exceed 500
@@ -776,7 +800,7 @@ async function connectToMongoDB() {
 			return user
 		}
 
-		app.get('/user/:userId/inventoryHistory', async (req, res) => {
+		app.get('/user/:userId/inventoryHistory', ownerOnly, async (req, res) => {
 			const { userId } = req.params
 			const inventoryHistoryCollection = db.collection('inventoryHistory')
 
@@ -790,7 +814,7 @@ async function connectToMongoDB() {
 				res.status(500).json({ message: 'Error fetching inventory history', error: error.message })
 			}
 		})
-		app.put('/profile/:id/updateProfileImage', async (req, res) => {
+		app.put('/profile/:id/updateProfileImage', ownerOnly, async (req, res) => {
 			const userId = req.params.id
 			const { profileImage } = req.body
 
@@ -814,7 +838,7 @@ async function connectToMongoDB() {
 				res.status(500).json({ message: 'Error updating profile image', error: error.message })
 			}
 		})
-		app.put('/profile/:id/updateUsername', async (req, res) => {
+		app.put('/profile/:id/updateUsername', ownerOnly, async (req, res) => {
 			const userId = req.params.id
 			const { username } = req.body
 
@@ -839,7 +863,7 @@ async function connectToMongoDB() {
 			}
 		})
 		// Route to get paginated transactions for a user
-		app.get('/user/:userId/transactions', async (req, res) => {
+		app.get('/user/:userId/transactions', ownerOnly, async (req, res) => {
 			const { userId } = req.params
 			const { page = 1, limit = 30 } = req.query // Default to page 1 and 30 items per page
 			const transactionsCollection = db.collection('Transakcje')
@@ -906,149 +930,6 @@ async function connectToMongoDB() {
 			}
 		})
 
-		const lastBattleCreationTimes = new Map() // In-memory store for last battle creation times
-		const TIME_LIMIT = 5000 // Time limit in milliseconds (e.g., 5 seconds)
-
-		// Route to create a new battle
-		app.post('/createBattle', async (req, res) => {
-			const { selectedCases, battleType, battleVisibility, battleMode, user } = req.body
-			const battlesHistoryCollection = db.collection('battlesHistory')
-			const userId = user.id
-
-			// Get the current time
-			const currentTime = Date.now()
-
-			// Check if the user has created a battle recently
-			if (lastBattleCreationTimes.has(userId)) {
-				const { timestamp, timeoutId } = lastBattleCreationTimes.get(userId)
-				if (currentTime - timestamp < TIME_LIMIT) {
-					return res.status(429).json({
-						success: false,
-						message: 'You are creating battles too quickly. Please wait a moment and try again.',
-					})
-				}
-
-				// Clear the existing timeout
-				clearTimeout(timeoutId)
-			}
-
-			// Create a new timeout to remove the entry after TIME_LIMIT
-			const timeoutId = setTimeout(() => {
-				lastBattleCreationTimes.delete(userId)
-			}, TIME_LIMIT)
-
-			// Store the last creation time and the timeout ID for this user
-			lastBattleCreationTimes.set(userId, { timestamp: currentTime, timeoutId })
-
-			// Validate the number of selected cases
-			if (selectedCases.length < 1 || selectedCases.length > 100) {
-				return res.status(400).json({ success: false, message: 'Number of cases must be between 1 and 100' })
-			}
-
-			// Map the selected cases to an array of ObjectIds
-			const caseIds = selectedCases.map(caseItem => new ObjectId(caseItem._id))
-
-			let totalCost = 0
-
-			try {
-				// Fetch case data for the selected case IDs
-				const cases = await casesCollection.find({ _id: { $in: caseIds } }).toArray()
-				const caseMap = new Map(cases.map(caseItem => [caseItem._id.toString(), caseItem]))
-
-				// Calculate the total cost of the cases
-				for (const caseItem of selectedCases) {
-					const caseData = caseMap.get(caseItem._id)
-					if (caseData) {
-						totalCost += caseData.casePrice
-					}
-				}
-			} catch (error) {
-				return res.status(500).json({ success: false, message: 'Error fetching case data', error: error.message })
-			}
-
-			try {
-				// Only keep the _id field for the user
-				const sanitizedUser = { _id: userId }
-
-				// Determine the number of users based on battleMode
-				const amountOfPeople =
-					battleMode === '1v1'
-						? 2
-						: battleMode === '1v1v1'
-						? 3
-						: battleMode === '1v1v1v1'
-						? 4
-						: battleMode === '2v2'
-						? 4
-						: battleMode === '2'
-						? 2
-						: battleMode === '3'
-						? 3
-						: battleMode === '4'
-						? 4
-						: 0
-
-				// Initialize users array with the current user
-				const users = Array(amountOfPeople).fill(null)
-				users[0] = sanitizedUser
-
-				// Create the battle object
-				const battle = {
-					cases: caseIds, // Using the array of ObjectIds
-					type: battleType,
-					mode: battleMode,
-					visibility: battleVisibility,
-					state: 'created',
-					battleCost: parseFloat(totalCost.toFixed(2)),
-					users: users,
-					rolledSkins: [], // To store rolled skins per round
-					currentCaseIndex: 0, // Track the current case index
-				}
-
-				// Insert the battle into the database
-				const insertResult = await battlesHistoryCollection.insertOne(battle)
-				if (!insertResult.insertedId) {
-					throw new Error('Error inserting battle into database')
-				}
-
-				battle._id = insertResult.insertedId
-				battlesArray.push(battle)
-				broadcast({ action: 'newBattle', battle: battle })
-
-				res.status(200).json({ success: true, message: 'Battle created successfully', path: `/battles/${battle._id}` })
-			} catch (error) {
-				res.status(500).json({ success: false, message: 'Error creating battle', error: error.message })
-			}
-		})
-
-		// Route to get all battles
-		app.get('/battles', async (req, res) => {
-			try {
-				// Clone the battlesArray so that the original isn't modified
-				const updatedBattles = battlesArray.map(async battle => {
-					const userIds = battle.users.map(u => (u ? {_id: u._id} : null))
-					
-					// Fetch the user details for each battle's users
-					const users = await fetchBattleUserDetails(userIds)
-
-					// Update the battle's users field with the fetched user details
-					return {
-						...battle,
-						users: users.map((user, index) => (user ? user : battle.users[index])), // Preserve nulls if any
-					}
-				})
-
-				// Wait for all battles to be updated
-				const resolvedBattles = await Promise.all(updatedBattles)
-
-				// Send the updated battles array as a response
-				res.status(200).json({ success: true, battles: resolvedBattles })
-			} catch (error) {
-				console.error('Error fetching battles:', error)
-				res.status(500).json({ success: false, message: 'Failed to fetch battles.' })
-			}
-		})
-
 		const sanitizeUser = user => ({
 			_id: user._id,
 			username: user.username,
@@ -1059,525 +940,128 @@ async function connectToMongoDB() {
 			bot: user.bot ? true : false,
 		})
 
-		const fetchBattleUserDetails = async userIds => {
-			// Separate ObjectId instances from user objects
-			const validUserIds = userIds
-				.filter(id => id && typeof id === 'object' && !id.bot && id._id)
-				.map(id => new ObjectId(id._id))
-			const objectIdInstances = userIds.filter(id => id && typeof id === 'object' && id instanceof ObjectId)
+        await require('./battles')({app, db, broadcast, notify:sendMessageToUsers,
+          boost: skins=>applyRainbowBoost(skins,activeEvents), publishWins})
 
-			// Merge both types of valid ids for database query
-			const combinedUserIds = [...validUserIds, ...objectIdInstances]
+		// ADMIN ROUTES
 
-			// Fetch users from the database using the combined list
-			const usersFromDb = await usersCollection.find({ _id: { $in: combinedUserIds } }).toArray()
+		// Global message broadcast
+		app.post('/admin/globalMessage', async (req, res) => {
+			const { message, id } = req.body
+			if (!message && id) return res.status(400).json({ success: false, message: 'Message and id required' })
 
-			// Sanitize user data and convert to a map for quick lookup
-			const userMap = new Map(usersFromDb.map(user => [user._id.toString(), sanitizeUser(user)]))
+			try {
+				const user = await usersCollection.findOne({ _id: new ObjectId(id) })
+				if (!user) {
+					return res.status(404).json({ message: 'User not found' })
+				}
+				broadcast({ action: 'globalMessage', message: message, user: sanitizeUser(user) })
+				res.status(200).json({ success: true, message: 'Global message broadcasted.' })
+			} catch (error) {
+				console.error('Error broadcasting global message:', error)
+				res.status(500).json({ success: false, message: 'Error sending global message.' })
+			}
+		})
 
-			// Return sanitized users in the order of userIds, preserving nulls and including bot objects directly
-			return userIds.map(id => {
-				if (!id) return null // Return null if id is null or undefined
-				if (id.bot) return id // Return bot object directly
-				if (id instanceof ObjectId) return userMap.get(id.toString()) || null // Handle ObjectId instances
-				return userMap.get(id._id.toString()) || null // Handle user objects with _id
-			})
+		// Helper: broadcast active events list
+		const broadcastActiveEvents = () => {
+			broadcast({ action: 'activeEventsUpdate', events: activeEvents })
 		}
 
-		app.get('/battle/:id', async (req, res) => {
-			const { id } = req.params
-			let battle = battlesArray.find(b => b._id.toString() === id)
+		// --- GLOBAL EVENT START ---
+		app.post('/admin/triggerEvent', async (req, res) => {
+			const { event, duration } = req.body
+			if (!event) return res.status(400).json({ success: false, message: 'Event type required' })
 
-			const sanitizeSkins = skins => {
-				return skins.map(skin => {
-					const { estimatedPriceSkin, ...sanitizedSkin } = skin
-					return sanitizedSkin
-				})
-			}
+			const eventId = Date.now().toString()
+			const eventObj = { id: eventId, name: event, duration, remaining: duration }
+			activeEvents.push(eventObj)
+			console.log(eventObj)
+			// Send the properties directly, not nested in eventObj
+			broadcast({
+				action: 'startEvent',
+				id: eventObj.id,
+				event: eventObj.name, // Client expects 'event' for the name
+				duration: eventObj.duration,
+			}) // broadcast to clients with full active list
 
-			if (battle) {
-				const uniqueCaseIds = [...new Set(battle.cases)]
-				const SkinsCases = await casesCollection
-					.find({ _id: { $in: uniqueCaseIds.map(id => new ObjectId(id)) } })
-					.toArray()
+			broadcastActiveEvents()
 
-				// Sanitize skins for each case
-				const sanitizedCases = SkinsCases.map(skinCase => ({
-					...skinCase,
-					skins: sanitizeSkins(skinCase.skins),
-				}))
+			// countdown tick
+			const timer = setInterval(() => {
+				const e = activeEvents.find(ev => ev.id === eventId)
+				if (!e) return clearInterval(timer)
 
-				// Get the user IDs directly from the battle.users array, including bots
-				const userIds = battle.users.map(u => (u ? u : null)) // No change needed here
-
-				const users = await fetchBattleUserDetails(userIds)
-
-				res.status(200).json({
-					success: true,
-					battle: battle,
-					SkinsCases: sanitizedCases,
-					users: users,
-					source: 'server',
-				})
-			} else {
-				battle = await battlesHistoryCollection.findOne({ _id: new ObjectId(id) })
-				if (battle) {
-					const uniqueCaseIds = [...new Set(battle.cases)]
-					const cases = await casesCollection
-						.find({ _id: { $in: uniqueCaseIds.map(id => new ObjectId(id)) } })
-						.toArray()
-
-					// Sanitize skins for each case
-					const sanitizedCases = cases.map(skinCase => ({
-						...skinCase,
-						skins: sanitizeSkins(skinCase.skins),
-					}))
-
-					// Get the user IDs directly from the battle.users array, including bots
-					const userIds = battle.users.map(u => (u ? u : null)) // No change needed here
-
-					const users = await fetchBattleUserDetails(userIds)
-
-					res.status(200).json({
-						success: true,
-						battle,
-						SkinsCases: sanitizedCases,
-						users: users,
-						source: 'database',
-					})
+				e.remaining--
+				if (e.remaining <= 0) {
+					// auto stop
+					activeEvents = activeEvents.filter(ev => ev.id !== eventId)
+					broadcast({ action: 'stopEvent', event })
+					broadcastActiveEvents()
+					clearInterval(timer)
 				} else {
-					res.status(404).json({ success: false, message: 'Battle not found' })
+					broadcastActiveEvents()
 				}
-			}
+			}, 1000)
+			res.status(200).json({ success: true, message: `Event "${event}" started for ${duration}s`, id: eventId })
 		})
 
-		app.post('/joinBattle/:id', async (req, res) => {
-			const { id } = req.params
-			const { user, index } = req.body
+		// --- MANUAL STOP EVENT ---
+		app.post('/admin/stopEvent', async (req, res) => {
+			const { id } = req.body
+			if (!id) return res.status(400).json({ success: false, message: 'Event ID required' })
 
-			try {
-				let battle = battlesArray.find(b => b._id.toString() === id)
-				if (!battle) {
-					battle = await battlesHistoryCollection.findOne({ _id: new ObjectId(id) })
-					if (!battle) {
-						return res.status(404).json({ success: false, message: 'Battle not found' })
-					}
-					battlesArray.push(battle)
-				}
+			const found = activeEvents.find(ev => ev.id === id)
+			if (!found) return res.status(404).json({ success: false, message: 'Event not found' })
 
-				if (battle.users.some(existingUser => existingUser && existingUser._id === user.id)) {
-					return res.status(400).json({ success: false, message: 'You are already in this battle' })
-				}
+			activeEvents = activeEvents.filter(ev => ev.id !== id)
+			broadcast({ action: 'stopEvent', event: found.name })
+			broadcastActiveEvents()
 
-				// Check if the provided index is valid
-				if (index < 0 || index >= battle.users.length || battle.users[index] !== null) {
-					return res.status(400).json({ success: false, message: 'Invalid index or position already occupied' })
-				}
-
-				// Only keep the _id field for the user
-				const sanitizedUser = { _id: user.id }
-				battle.users[index] = sanitizedUser
-
-				// Fetch full user details in the order of their positions in the battle
-				const userIds = battle.users.map(u => (u ? new ObjectId(u._id) : null))
-				const usersFromDb = await usersCollection.find({ _id: { $in: userIds.filter(id => id !== null) } }).toArray()
-
-				// Map fetched users back to their positions in the battle.users array
-				const usersInOrder = userIds.map(id => usersFromDb.find(user => user._id.equals(id)))
-
-				// Sanitize users before broadcasting
-				const sanitizedUsers = usersInOrder.map(user => (user ? sanitizeUser(user) : null))
-
-				// Broadcast the updated battle with sanitized user details
-				broadcast({ action: 'updateBattle', battle: battle, users: sanitizedUsers })
-
-				res.status(200).json({ success: true, message: 'Joined battle successfully' })
-
-				if (battle.users.every(u => u !== null)) {
-					battle.state = 'ready'
-					await startBattle(battle)
-				}
-			} catch (error) {
-				console.error('Error joining battle:', error)
-				res.status(500).json({ success: false, message: 'Error joining battle', error: error.message })
-			}
+			res.status(200).json({ success: true, message: `Event "${found.name}" stopped.` })
 		})
 
-		// Function to start the battle
-		const startBattle = async battle => {
+		// --- SPAWN EVENT CASE ---
+		app.post('/admin/spawnCase', async (req, res) => {
+			const { caseId, duration = 300 } = req.body // Get duration, default to 300s
+			if (!caseId) return res.status(400).json({ success: false, message: 'Case ID required' })
+
 			try {
-				// Sanitize skins in a case
-				const sanitizeSkins = skins => {
-					return skins.map(skin => {
-						const { estimatedPriceSkin, ...sanitizedSkin } = skin
-						return sanitizedSkin
-					})
-				}
+				const caseData = await casesCollection.findOne({ _id: new ObjectId(caseId) })
+				if (!caseData) return res.status(404).json({ success: false, message: 'Case not found' })
 
-				// Fetch and sanitize all unique cases at once
-				const uniqueCaseIds = [...new Set(battle.cases)]
-				const skinsCases = await casesCollection
-					.find({ _id: { $in: uniqueCaseIds.map(id => new ObjectId(id)) } })
-					.toArray()
+				const eventId = Date.now().toString()
+				const eventName = `Case: ${caseData.name}`
+				const eventObj = { id: eventId, name: eventName, duration, remaining: duration }
 
-				// Sanitize skins for each case
-				const sanitizedCases = skinsCases.map(skinCase => ({
-					...skinCase,
-					skins: sanitizeSkins(skinCase.skins),
-				}))
+				activeEvents.push(eventObj)
+				broadcast({ action: 'spawnEventCase', case: caseData, duration }) // Let client know
+				broadcastActiveEvents() // Update list // --- ADDED TIMER LOGIC ---
 
-				// Function to update countdown and broadcast
-				const updateCountdown = async (battle, countdown) => {
-					battle.countdown = countdown
-					broadcast({ action: 'countdown', battle: battle })
-					await new Promise(res => setTimeout(res, 1000))
-				}
-
-				// Start countdown from 3 to 1
-				await updateCountdown(battle, 3)
-				await updateCountdown(battle, 2)
-				await updateCountdown(battle, 1)
-
-				// Set battle to rolling state and broadcast
-				battle = { ...battle, state: 'rolling', countdown: null }
-				battlesArray = battlesArray.map(battleItem => (battleItem._id.equals(battle._id) ? battle : battleItem))
-
-				for (let caseIndex = 0; caseIndex < battle.cases.length; caseIndex++) {
-					battle.currentCaseIndex = caseIndex
-
-					// Roll items for the current case
-					await rollItemsForBattle(battle, sanitizedCases)
-
-					// Wait for a brief period before rolling the next case
-					await new Promise(res => setTimeout(res, 3000))
-				}
-
-				// Finalize the battle once all cases have been rolled
-				battle.state = 'finished'
-				await finalizeBattle(battle)
-			} catch (error) {
-				console.error('Error starting battle:', error)
-			}
-		}
-
-		// Function to roll items for the current case in the battle
-		const rollItemsForBattle = async (battle, sanitizedCases) => {
-			try {
-				const caseId = battle.cases[battle.currentCaseIndex]
-				const caseData = sanitizedCases.find(skinCase => skinCase._id.equals(caseId))
-
-				if (!caseData) return
-
-				const rolledSkins = battle.users.map(user => {
-					if (user) {
-						return rollItems(caseData.skins, 1)[0] // Roll one item per user
-					}
-					return null
-				})
-
-				battle.rolledSkins.push(rolledSkins)
-
-				// Broadcast the roll results to all clients
-				broadcast({ action: 'rollItems', battle })
-			} catch (error) {
-				console.error('Error rolling items for battle:', error)
-			}
-		}
-
-		// Function to roll items randomly from the available skins in the case
-		const rollItems = (skins, numItems) => {
-			const rolledItems = []
-			for (let i = 0; i < numItems; i++) {
-				const totalChances = skins.reduce((sum, skin) => sum + skin.chance, 0)
-				const randomChance = Math.random() * totalChances
-				let cumulativeChance = 0
-				let selectedSkin = null
-
-				for (const skin of skins) {
-					cumulativeChance += skin.chance
-					if (randomChance <= cumulativeChance) {
-						selectedSkin = { ...skin }
-						break
-					}
-				}
-
-				rolledItems.push(selectedSkin)
-			}
-			return rolledItems
-		}
-
-		const finalizeBattle = async battle => {
-			try {
-				const wonSkins = {}
-				const userTotalValues = {}
-				const userAllocatedSkins = {}
-
-				// Aggregate all won skins per user and calculate their total value
-				battle.rolledSkins.forEach(roundSkins => {
-					roundSkins.forEach((skin, userIndex) => {
-						if (skin) {
-							const user = battle.users[userIndex]
-							const userId = user._id
-							wonSkins[userId] = wonSkins[userId] || []
-							wonSkins[userId].push(skin)
-
-							userTotalValues[userId] = userTotalValues[userId] || 0
-							userTotalValues[userId] += skin.price
-						}
-					})
-				})
-
-				let winnerIds = []
-				let isTie = false
-
-				const calculateSkinDistribution = (totalValue, numberOfPlayers) => {
-					return totalValue / numberOfPlayers
-				}
-
-				const allocateSkins = async (userId, shareValue) => {
-					let allocatedSkins = []
-					let remainingValue = shareValue
-					const maxSkins = 10
-
-					while (remainingValue > 0 && allocatedSkins.length < maxSkins) {
-						let expensiveSkins = await skinsCollection
-							.find({ price: { $lte: remainingValue } })
-							.sort({ price: -1 })
-							.limit(1)
-							.toArray()
-
-						// If no skins are found within the remaining value, get the cheapest skin
-						if (expensiveSkins.length === 0) {
-							expensiveSkins = await skinsCollection.find({}).sort({ price: 1 }).limit(1).toArray()
-						}
-
-						if (expensiveSkins.length > 0) {
-							const selectedSkin = expensiveSkins[0]
-							allocatedSkins.push(selectedSkin)
-							remainingValue -= selectedSkin.price
-						} else {
-							break // Break the loop if no skins can be allocated
-						}
-					}
-
-					// If there's any remaining value, allocate it as "Balance"
-					if (remainingValue > 0) {
-						allocatedSkins.push({
-							name: 'Balance',
-							price: remainingValue,
-							rarity: 'Money',
-							image: '/difference_money.png',
-						})
-					}
-
-					// Store the allocated skins for the user
-					userAllocatedSkins[userId] = allocatedSkins
-				}
-
-				const allocateLossSkins = async (userId, battleCost) => {
-					const lossShareValue = battleCost * 0.01
-					await allocateSkins(userId, lossShareValue)
-				}
-
-				if (battle.type === 'Razem') {
-					const totalValue = Object.values(userTotalValues).reduce((acc, value) => acc + value, 0)
-					const sharedValue = calculateSkinDistribution(totalValue, battle.users.length)
-
-					for (let user of battle.users) {
-						await allocateSkins(user._id, sharedValue)
-					}
-
-					winnerIds = battle.users // Store full user objects or bot objects
-				} else if (battle.mode === '2v2') {
-					const team1Total = userTotalValues[battle.users[0]._id] + userTotalValues[battle.users[2]._id]
-					const team2Total = userTotalValues[battle.users[1]._id] + userTotalValues[battle.users[3]._id]
-
-					const totalBattleValue = team1Total + team2Total
-					const winningTeamShare = calculateSkinDistribution(totalBattleValue, 2)
-
-					if (team1Total === team2Total) {
-						isTie = true
-						const randomness = Math.random()
-						winnerIds = randomness < 0.5 ? [battle.users[0], battle.users[2]] : [battle.users[1], battle.users[3]]
-						const losingIds = randomness < 0.5 ? [battle.users[1], battle.users[3]] : [battle.users[0], battle.users[2]]
-						await allocateSkins(winnerIds[0]._id, winningTeamShare)
-						await allocateSkins(winnerIds[1]._id, winningTeamShare)
-
-						for (let user of losingIds) {
-							await allocateLossSkins(user._id, battle.battleCost)
-						}
+				const timer = setInterval(() => {
+					const e = activeEvents.find(ev => ev.id === eventId)
+					if (!e) return clearInterval(timer) // Stopped manually
+					e.remaining--
+					if (e.remaining <= 0) {
+						// Auto stop
+						activeEvents = activeEvents.filter(ev => ev.id !== eventId)
+						broadcast({ action: 'stopEvent', event: eventName })
+						broadcastActiveEvents()
+						clearInterval(timer)
 					} else {
-						const compareTeamValue =
-							battle.type === 'Standardowy' ? Math.max(team1Total, team2Total) : Math.min(team1Total, team2Total)
-
-						const winningTeamUsers =
-							compareTeamValue === team1Total ? [battle.users[0], battle.users[2]] : [battle.users[1], battle.users[3]]
-						const losingTeamUsers =
-							compareTeamValue === team1Total ? [battle.users[1], battle.users[3]] : [battle.users[0], battle.users[2]]
-
-						await allocateSkins(winningTeamUsers[0]._id, winningTeamShare)
-						await allocateSkins(winningTeamUsers[1]._id, winningTeamShare)
-
-						for (let user of losingTeamUsers) {
-							await allocateLossSkins(user._id, battle.battleCost)
-						}
-
-						winnerIds = winningTeamUsers // Store full user objects or bot objects
+						broadcastActiveEvents() // Update list every second
 					}
-				} else if (['1v1', '1v1v1', '1v1v1v1'].includes(battle.mode)) {
-					const isStandardMode = battle.type === 'Standardowy'
-
-					// Determine the compare value based on the mode
-					const compareValue = isStandardMode
-						? Math.max(...Object.values(userTotalValues)) // Standard mode: Max value wins
-						: Math.min(...Object.values(userTotalValues)) // Crazy mode: Min value wins
-
-					// Identify potential winners based on compare value
-					const potentialWinners = battle.users.filter(user => userTotalValues[user._id] === compareValue)
-
-					// Check if there's a tie
-					if (potentialWinners.length > 1) {
-						isTie = true
-						// Randomly select one of the tied players as the winner
-						const randomWinner = potentialWinners[Math.floor(Math.random() * potentialWinners.length)]
-						winnerIds = [randomWinner]
-					} else {
-						winnerIds = [potentialWinners[0]]
-					}
-
-					for (let winner of winnerIds) {
-						userAllocatedSkins[winner._id] = [] // Initialize winner's skins array
-						battle.rolledSkins.forEach(roundSkins => {
-							userAllocatedSkins[winner._id] = userAllocatedSkins[winner._id].concat(roundSkins)
-						})
-					}
-
-					// Identify and allocate loss skins to the losers (excluding winners)
-					const losingUsers = battle.users.filter(user => !winnerIds.includes(user))
-					for (let loser of losingUsers) {
-						await allocateLossSkins(loser._id, battle.battleCost)
-					}
-				}
-
-				// Fetch user details, bots included directly
-				const winnerDetails = await fetchBattleUserDetails(winnerIds)
-
-				const sanitizedWinners = winnerDetails.map(user => (user ? sanitizeUser(user) : null))
-
-				await battlesHistoryCollection.updateOne(
-					{ _id: battle._id },
-					{
-						$set: {
-							state: 'finished',
-							rolledSkins: battle.rolledSkins,
-							winnerIds: winnerIds.map(user => (user._id || user.bot ? user : null)), // Store the winner(s)
-							users: battle.users,
-							isTie: isTie, // Indicate if there was a tie
-							allocatedSkins: userAllocatedSkins, // Store the allocated skins
-						},
-					}
-				)
-
-				const battleIndex = battlesArray.findIndex(b => b._id.equals(battle._id))
-				if (battleIndex > -1) {
-					battlesArray.splice(battleIndex, 1)
-				}
-
-				broadcast({
-					action: 'battleEnded',
-					battle,
-					winners: sanitizedWinners,
-					isTie: isTie,
-					allocatedSkins: userAllocatedSkins,
-				})
+				}, 1000) // --- END TIMER LOGIC ---
+				res.status(200).json({ success: true, message: `Event case spawned for ${duration}s.` })
 			} catch (error) {
-				console.error('Error finalizing battle:', error)
-			}
-		}
-
-		app.post('/addBot/:id', async (req, res) => {
-			const { id } = req.params
-			const { user, index } = req.body
-
-			try {
-				let battle = battlesArray.find(b => b._id.toString() === id)
-				if (!battle) {
-					battle = await battlesHistoryCollection.findOne({ _id: new ObjectId(id) })
-					if (!battle) {
-						return res.status(404).json({ success: false, message: 'Battle not found' })
-					}
-					battlesArray.push(battle)
-				}
-
-				// Ensure only the creator (first user) can add a bot
-				if (battle.users[0]._id.toString() !== user.id) {
-					return res.status(403).json({ success: false, message: 'Only the battle creator can add a bot' })
-				}
-
-				// Check if the provided index is valid and the slot is empty
-				if (index < 0 || index >= battle.users.length || battle.users[index] !== null) {
-					return res.status(400).json({ success: false, message: 'Invalid index or position already occupied' })
-				}
-
-				const botNames = ['Skibidi', 'Sigma', 'Bali', 'Japko']
-
-				// Filter out bot names that have already been used in this battle
-				const usedNames = battle.users.filter(u => u && u.bot).map(u => u.username)
-				const availableBotNames = botNames.filter(name => !usedNames.includes(name))
-
-				// Check if there are available bot names left
-				if (availableBotNames.length === 0) {
-					return res.status(400).json({ success: false, message: 'No bot names available' })
-				}
-
-				// Select a random bot name from the remaining available names
-				const botName = availableBotNames[Math.floor(Math.random() * availableBotNames.length)]
-
-				// Create a bot user object
-				const botUser = {
-					_id: new ObjectId(),
-					username: `${botName}`,
-					level: 1,
-					exp: 0,
-					profileImage: `/boty/bot${botName}.png`, // Dynamic profile image based on bot name
-					bot: true, // Mark this user as a bot
-				}
-
-				// Add the bot to the specified index in the users array
-				battle.users[index] = botUser
-
-				// Skip database fetching for bots, only fetch real users from DB
-				const userIds = battle.users.map(u => (u && !u.bot ? new ObjectId(u._id) : null))
-				const usersFromDb = await usersCollection.find({ _id: { $in: userIds.filter(id => id !== null) } }).toArray()
-
-				// Combine database users with bots
-				const usersInOrder = battle.users.map(user => {
-					if (user && user.bot) {
-						return user // Keep the bot user as is
-					}
-					return usersFromDb.find(dbUser => dbUser._id.equals(user ? user._id : null))
-				})
-
-				// Sanitize users before broadcasting
-				const sanitizedUsers = usersInOrder.map(user => (user ? sanitizeUser(user) : null))
-
-				// Broadcast the updated battle with sanitized user details
-				broadcast({ action: 'updateBattle', battle: battle, users: sanitizedUsers })
-
-				res.status(200).json({ success: true, message: 'Bot added successfully' })
-
-				// If all slots are filled, change the battle state to "ready" and start the battle
-				if (battle.users.every(u => u !== null)) {
-					battle.state = 'ready'
-					await startBattle(battle)
-				}
-			} catch (error) {
-				console.error('Error adding bot to battle:', error)
-				res.status(500).json({ success: false, message: 'Error adding bot', error: error.message })
+				console.error('Error spawning event case:', error)
+				res.status(500).json({ success: false, message: 'Error spawning event case.' })
 			}
 		})
-	} catch (error) {
-		console.error('Error connecting to MongoDB:', error)
+        server.listen(Number(PORT),process.env.BIND_HOST || '127.0.0.1',()=>console.log('HazardLiska ready on', PORT))
+    } catch (error) {
+        console.error('Node startup failed:', error.message)
+        process.exit(1)
 	}
 }
 

@@ -1,0 +1,14 @@
+{
+  "name": "@livefelt/shared-types",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./cards": "./cards.ts",
+    "./api": "./api.ts",
+    "./cards.json": "./cards.json",
+    "./rules.schema.json": "./rules.schema.json",
+    "./openapi.json": "./openapi.json"
+  }
+}

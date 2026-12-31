@@ -1,0 +1,2597 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "LiveFelt Blackjack API",
+    "description": "Authoritative Blackjack engine, database layer, REST API, and real-time WebSockets (play-money only).",
+    "version": "0.2.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health Check",
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Check Api V1 Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ready": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Readiness Check",
+        "operationId": "readiness_check_api_v1_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Readiness Check Api V1 Ready Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vision/model-info": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Model Info",
+        "operationId": "get_model_info_api_v1_vision_model_info_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelInfoResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/guest": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Guest Auth",
+        "operationId": "guest_auth_api_v1_auth_guest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GuestAuthRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Register",
+        "operationId": "register_api_v1_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Login",
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Logout Api V1 Auth Logout Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Me",
+        "operationId": "get_me_api_v1_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "List Tables",
+        "operationId": "list_tables_api_v1_tables_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TableSummaryResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Tables Api V1 Tables Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Create Table",
+        "operationId": "create_table_api_v1_tables_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Get Table",
+        "operationId": "get_table_api_v1_tables__table_id__get",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/rules": {
+      "patch": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Patch Table Rules",
+        "operationId": "patch_table_rules_api_v1_tables__table_id__rules_patch",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableRulesPatchSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/calibration": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Get Calibration",
+        "operationId": "get_calibration_api_v1_tables__table_id__calibration_get",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalibrationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Update Calibration",
+        "operationId": "update_calibration_api_v1_tables__table_id__calibration_put",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalibrationUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalibrationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/rounds/start": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Start Round",
+        "operationId": "start_round_api_v1_tables__table_id__rounds_start_post",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/shoe/reshuffle": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Reshuffle Shoe",
+        "operationId": "reshuffle_shoe_api_v1_tables__table_id__shoe_reshuffle_post",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/bet": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Place Bet",
+        "operationId": "place_bet_api_v1_tables__table_id__bet_post",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/action": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Player Action",
+        "operationId": "player_action_api_v1_tables__table_id__action_post",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/cards/manual": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Deal Manual Card",
+        "operationId": "deal_manual_card_api_v1_tables__table_id__cards_manual_post",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualCardRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/pending-events": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Get Pending Vision Events",
+        "operationId": "get_pending_vision_events_api_v1_tables__table_id__pending_events_get",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PendingVisionEventView"
+                  },
+                  "title": "Response Get Pending Vision Events Api V1 Tables  Table Id  Pending Events Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/vision-events/{event_id}": {
+      "patch": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Review Vision Event",
+        "operationId": "review_vision_event_api_v1_tables__table_id__vision_events__event_id__patch",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisionEventReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisionEventResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/undo": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Undo Last Card",
+        "operationId": "undo_last_card_api_v1_tables__table_id__undo_post",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/faucet/reset": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Faucet Reset",
+        "operationId": "faucet_reset_api_v1_tables__table_id__faucet_reset_post",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaucetResetResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tables/{table_id}/history": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Get Table History",
+        "operationId": "get_table_history_api_v1_tables__table_id__history_get",
+        "parameters": [
+          {
+            "name": "table_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableHistoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BetRequest": {
+        "properties": {
+          "seat_id": {
+            "type": "string",
+            "title": "Seat Id",
+            "default": "PLAYER_1"
+          },
+          "amount": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Amount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "BetRequest"
+      },
+      "CalibrationResponse": {
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "title": "Table Id"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneCalibrationSchema"
+            },
+            "type": "array",
+            "title": "Zones"
+          },
+          "thresholds": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Thresholds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "table_id",
+          "zones",
+          "thresholds"
+        ],
+        "title": "CalibrationResponse"
+      },
+      "CalibrationUpdateRequest": {
+        "properties": {
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneCalibrationSchema"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Zones"
+          },
+          "thresholds": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thresholds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "zones"
+        ],
+        "title": "CalibrationUpdateRequest"
+      },
+      "CardView": {
+        "properties": {
+          "card_code": {
+            "type": "string",
+            "title": "Card Code"
+          },
+          "position_index": {
+            "type": "integer",
+            "title": "Position Index"
+          },
+          "is_hidden": {
+            "type": "boolean",
+            "title": "Is Hidden"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_code",
+          "position_index",
+          "is_hidden",
+          "source"
+        ],
+        "title": "CardView"
+      },
+      "CreateTableRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/TableRulesSchema"
+          },
+          "thresholds": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Thresholds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CreateTableRequest"
+      },
+      "DealerView": {
+        "properties": {
+          "hole_revealed": {
+            "type": "boolean",
+            "title": "Hole Revealed"
+          },
+          "needs_card": {
+            "type": "boolean",
+            "title": "Needs Card"
+          },
+          "score": {
+            "$ref": "#/components/schemas/ScoreView"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardView"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hole_revealed",
+          "needs_card",
+          "score",
+          "cards"
+        ],
+        "title": "DealerView"
+      },
+      "FSMState": {
+        "type": "string",
+        "enum": [
+          "IDLE",
+          "WAITING_FOR_BETS",
+          "INITIAL_DEAL",
+          "INSURANCE_OFFER",
+          "PLAYER_TURN",
+          "DEALER_TURN",
+          "SETTLEMENT",
+          "ROUND_CLEANUP"
+        ],
+        "title": "FSMState"
+      },
+      "FaucetResetResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "previous_balance": {
+            "type": "integer",
+            "title": "Previous Balance"
+          },
+          "chip_balance": {
+            "type": "integer",
+            "title": "Chip Balance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "previous_balance",
+          "chip_balance"
+        ],
+        "title": "FaucetResetResponse"
+      },
+      "GuestAuthRequest": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name",
+            "default": "Guest Player"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "GuestAuthRequest"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HandOutcome": {
+        "type": "string",
+        "enum": [
+          "WIN",
+          "LOSS",
+          "PUSH",
+          "BLACKJACK",
+          "SURRENDER"
+        ],
+        "title": "HandOutcome"
+      },
+      "HandStatus": {
+        "type": "string",
+        "enum": [
+          "ACTIVE",
+          "STOOD",
+          "DOUBLED",
+          "BUSTED",
+          "SURRENDERED",
+          "BLACKJACK",
+          "SETTLED"
+        ],
+        "title": "HandStatus"
+      },
+      "HandView": {
+        "properties": {
+          "seat_id": {
+            "type": "string",
+            "title": "Seat Id"
+          },
+          "split_index": {
+            "type": "integer",
+            "title": "Split Index"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "bet_amount": {
+            "type": "integer",
+            "title": "Bet Amount"
+          },
+          "insurance_amount": {
+            "type": "integer",
+            "title": "Insurance Amount"
+          },
+          "is_split_hand": {
+            "type": "boolean",
+            "title": "Is Split Hand"
+          },
+          "is_split_aces": {
+            "type": "boolean",
+            "title": "Is Split Aces"
+          },
+          "is_doubled": {
+            "type": "boolean",
+            "title": "Is Doubled"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HandStatus"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HandOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payout_amount": {
+            "type": "integer",
+            "title": "Payout Amount"
+          },
+          "total_return": {
+            "type": "integer",
+            "title": "Total Return"
+          },
+          "insurance_payout_amount": {
+            "type": "integer",
+            "title": "Insurance Payout Amount"
+          },
+          "insurance_return": {
+            "type": "integer",
+            "title": "Insurance Return"
+          },
+          "score": {
+            "$ref": "#/components/schemas/ScoreView"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardView"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seat_id",
+          "split_index",
+          "owner_user_id",
+          "bet_amount",
+          "insurance_amount",
+          "is_split_hand",
+          "is_split_aces",
+          "is_doubled",
+          "status",
+          "outcome",
+          "payout_amount",
+          "total_return",
+          "insurance_payout_amount",
+          "insurance_return",
+          "score",
+          "cards"
+        ],
+        "title": "HandView"
+      },
+      "HistoryRoundItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "round_number": {
+            "type": "integer",
+            "title": "Round Number"
+          },
+          "shoe_id": {
+            "type": "string",
+            "title": "Shoe Id"
+          },
+          "fsm_state": {
+            "type": "string",
+            "title": "Fsm State"
+          },
+          "dealer_hole_revealed": {
+            "type": "boolean",
+            "title": "Dealer Hole Revealed"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled At"
+          },
+          "dealer_cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardView"
+            },
+            "type": "array",
+            "title": "Dealer Cards"
+          },
+          "dealer_total": {
+            "type": "integer",
+            "title": "Dealer Total"
+          },
+          "hands": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Hands"
+          },
+          "removed_cards_count": {
+            "type": "integer",
+            "title": "Removed Cards Count"
+          },
+          "net_delta": {
+            "type": "integer",
+            "title": "Net Delta",
+            "default": 0
+          },
+          "ending_balance": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ending Balance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "round_number",
+          "shoe_id",
+          "fsm_state",
+          "dealer_hole_revealed",
+          "started_at",
+          "settled_at",
+          "dealer_cards",
+          "dealer_total",
+          "hands",
+          "removed_cards_count"
+        ],
+        "title": "HistoryRoundItem"
+      },
+      "LoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 5,
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginRequest"
+      },
+      "ManualCardRequest": {
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "title": "Zone Id"
+          },
+          "card_code": {
+            "type": "string",
+            "title": "Card Code"
+          },
+          "is_hidden": {
+            "type": "boolean",
+            "title": "Is Hidden",
+            "default": false
+          },
+          "hand_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hand Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "zone_id",
+          "card_code"
+        ],
+        "title": "ManualCardRequest"
+      },
+      "ModelInfoResponse": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "SIMULATOR_ONLY",
+              "MODEL_AVAILABLE"
+            ],
+            "title": "Mode"
+          },
+          "model_path": {
+            "type": "string",
+            "title": "Model Path"
+          },
+          "weights_present": {
+            "type": "boolean",
+            "title": "Weights Present"
+          },
+          "enable_simulator": {
+            "type": "boolean",
+            "title": "Enable Simulator"
+          },
+          "model_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Size Bytes"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "model_path",
+          "weights_present",
+          "enable_simulator",
+          "message"
+        ],
+        "title": "ModelInfoResponse"
+      },
+      "PendingVisionEventView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "table_id": {
+            "type": "string",
+            "title": "Table Id"
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Id"
+          },
+          "zone_id": {
+            "type": "string",
+            "title": "Zone Id"
+          },
+          "card_code": {
+            "type": "string",
+            "title": "Card Code"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "bbox_norm": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Bbox Norm"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "frame_seq": {
+            "type": "integer",
+            "title": "Frame Seq"
+          },
+          "track_id": {
+            "type": "string",
+            "title": "Track Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "table_id",
+          "round_id",
+          "zone_id",
+          "card_code",
+          "confidence",
+          "bbox_norm",
+          "source",
+          "status",
+          "reason",
+          "message",
+          "frame_seq",
+          "track_id",
+          "created_at"
+        ],
+        "title": "PendingVisionEventView"
+      },
+      "PlayerAction": {
+        "type": "string",
+        "enum": [
+          "HIT",
+          "STAND",
+          "DOUBLE",
+          "SPLIT",
+          "SURRENDER",
+          "INSURANCE_ACCEPT",
+          "INSURANCE_DECLINE",
+          "REVEAL_HOLE_CARD",
+          "NEXT_ROUND"
+        ],
+        "title": "PlayerAction"
+      },
+      "PlayerActionRequest": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PlayerAction"
+          },
+          "card_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Code"
+          },
+          "insurance_amount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insurance Amount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "PlayerActionRequest"
+      },
+      "RegisterRequest": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 5,
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "display_name",
+          "email",
+          "password"
+        ],
+        "title": "RegisterRequest"
+      },
+      "RoundView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "round_number": {
+            "type": "integer",
+            "title": "Round Number"
+          },
+          "fsm_state": {
+            "$ref": "#/components/schemas/FSMState"
+          },
+          "dealer_hole_revealed": {
+            "type": "boolean",
+            "title": "Dealer Hole Revealed"
+          },
+          "active_seat_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Seat Index"
+          },
+          "active_hand_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Hand Index"
+          },
+          "legal_actions": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerAction"
+            },
+            "type": "array",
+            "title": "Legal Actions"
+          },
+          "dealer": {
+            "$ref": "#/components/schemas/DealerView"
+          },
+          "seats": {
+            "items": {
+              "$ref": "#/components/schemas/SeatView"
+            },
+            "type": "array",
+            "title": "Seats"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "round_number",
+          "fsm_state",
+          "dealer_hole_revealed",
+          "active_seat_index",
+          "active_hand_index",
+          "legal_actions",
+          "dealer",
+          "seats",
+          "started_at",
+          "settled_at"
+        ],
+        "title": "RoundView"
+      },
+      "ScoreView": {
+        "properties": {
+          "best_total": {
+            "type": "integer",
+            "title": "Best Total"
+          },
+          "hard_total": {
+            "type": "integer",
+            "title": "Hard Total"
+          },
+          "soft_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Soft Total"
+          },
+          "is_soft": {
+            "type": "boolean",
+            "title": "Is Soft"
+          },
+          "is_blackjack": {
+            "type": "boolean",
+            "title": "Is Blackjack"
+          },
+          "is_bust": {
+            "type": "boolean",
+            "title": "Is Bust"
+          }
+        },
+        "type": "object",
+        "required": [
+          "best_total",
+          "hard_total",
+          "soft_total",
+          "is_soft",
+          "is_blackjack",
+          "is_bust"
+        ],
+        "title": "ScoreView"
+      },
+      "SeatView": {
+        "properties": {
+          "seat_id": {
+            "type": "string",
+            "title": "Seat Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "hands": {
+            "items": {
+              "$ref": "#/components/schemas/HandView"
+            },
+            "type": "array",
+            "title": "Hands"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seat_id",
+          "active",
+          "hands"
+        ],
+        "title": "SeatView"
+      },
+      "ShoeView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "deck_count": {
+            "type": "integer",
+            "title": "Deck Count"
+          },
+          "total_cards": {
+            "type": "integer",
+            "title": "Total Cards"
+          },
+          "cards_remaining": {
+            "type": "integer",
+            "title": "Cards Remaining"
+          },
+          "cards_dealt": {
+            "type": "integer",
+            "title": "Cards Dealt"
+          },
+          "penetration": {
+            "type": "number",
+            "title": "Penetration"
+          },
+          "penetration_threshold": {
+            "type": "number",
+            "title": "Penetration Threshold"
+          },
+          "needs_reshuffle": {
+            "type": "boolean",
+            "title": "Needs Reshuffle"
+          },
+          "remaining_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Remaining Counts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "deck_count",
+          "total_cards",
+          "cards_remaining",
+          "cards_dealt",
+          "penetration",
+          "penetration_threshold",
+          "needs_reshuffle",
+          "remaining_counts"
+        ],
+        "title": "ShoeView"
+      },
+      "TableDetailResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/TableRulesSchema"
+          },
+          "thresholds": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Thresholds"
+          },
+          "shoe": {
+            "$ref": "#/components/schemas/ShoeView"
+          },
+          "current_round": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoundView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner_chip_balance": {
+            "type": "integer",
+            "title": "Owner Chip Balance"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "owner_id",
+          "status",
+          "rules",
+          "thresholds",
+          "shoe",
+          "current_round",
+          "owner_chip_balance",
+          "created_at"
+        ],
+        "title": "TableDetailResponse"
+      },
+      "TableHistoryResponse": {
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "title": "Table Id"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryRoundItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "telemetry": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Telemetry"
+          }
+        },
+        "type": "object",
+        "required": [
+          "table_id",
+          "page",
+          "page_size",
+          "total",
+          "items",
+          "telemetry"
+        ],
+        "title": "TableHistoryResponse"
+      },
+      "TableRulesPatchSchema": {
+        "properties": {
+          "deck_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  4,
+                  6,
+                  8
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deck Count"
+          },
+          "dealer_hits_soft_17": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dealer Hits Soft 17"
+          },
+          "blackjack_payout": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "3:2",
+                  "6:5"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blackjack Payout"
+          },
+          "allow_das": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Das"
+          },
+          "max_splits": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Splits"
+          },
+          "allow_late_surrender": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Late Surrender"
+          },
+          "allow_insurance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Insurance"
+          },
+          "penetration_threshold": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Penetration Threshold"
+          },
+          "min_bet": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Bet"
+          },
+          "max_bet": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bet"
+          },
+          "active_seats": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 5,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Seats"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TableRulesPatchSchema"
+      },
+      "TableRulesSchema": {
+        "properties": {
+          "deck_count": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              4,
+              6,
+              8
+            ],
+            "title": "Deck Count",
+            "default": 6
+          },
+          "dealer_hits_soft_17": {
+            "type": "boolean",
+            "title": "Dealer Hits Soft 17",
+            "default": false
+          },
+          "blackjack_payout": {
+            "type": "string",
+            "enum": [
+              "3:2",
+              "6:5"
+            ],
+            "title": "Blackjack Payout",
+            "default": "3:2"
+          },
+          "allow_das": {
+            "type": "boolean",
+            "title": "Allow Das",
+            "default": true
+          },
+          "max_splits": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Max Splits",
+            "default": 3
+          },
+          "allow_late_surrender": {
+            "type": "boolean",
+            "title": "Allow Late Surrender",
+            "default": true
+          },
+          "allow_insurance": {
+            "type": "boolean",
+            "title": "Allow Insurance",
+            "default": true
+          },
+          "penetration_threshold": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Penetration Threshold",
+            "default": 0.75
+          },
+          "min_bet": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Min Bet",
+            "default": 10
+          },
+          "max_bet": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Bet",
+            "default": 1000
+          },
+          "active_seats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Active Seats"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TableRulesSchema"
+      },
+      "TableSummaryResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/TableRulesSchema"
+          },
+          "thresholds": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Thresholds"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "owner_id",
+          "status",
+          "rules",
+          "thresholds",
+          "created_at"
+        ],
+        "title": "TableSummaryResponse"
+      },
+      "UndoResponse": {
+        "properties": {
+          "undone": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Undone"
+          },
+          "table": {
+            "$ref": "#/components/schemas/TableDetailResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "undone",
+          "table"
+        ],
+        "title": "UndoResponse"
+      },
+      "UserProfileResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "chip_balance": {
+            "type": "integer",
+            "title": "Chip Balance"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "display_name",
+          "role",
+          "email",
+          "chip_balance",
+          "created_at"
+        ],
+        "title": "UserProfileResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VisionEventResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "table_id": {
+            "type": "string",
+            "title": "Table Id"
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Id"
+          },
+          "zone_id": {
+            "type": "string",
+            "title": "Zone Id"
+          },
+          "card_code": {
+            "type": "string",
+            "title": "Card Code"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "applied_to_round": {
+            "type": "boolean",
+            "title": "Applied To Round"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "table_id",
+          "round_id",
+          "zone_id",
+          "card_code",
+          "confidence",
+          "status",
+          "applied_to_round"
+        ],
+        "title": "VisionEventResponse"
+      },
+      "VisionEventReviewRequest": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT",
+              "OVERRIDE"
+            ],
+            "title": "Decision"
+          },
+          "replacement_card_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Card Code"
+          },
+          "replacement_zone_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Zone Id"
+          },
+          "apply_to_round": {
+            "type": "boolean",
+            "title": "Apply To Round",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "VisionEventReviewRequest"
+      },
+      "ZoneCalibrationSchema": {
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "title": "Zone Id"
+          },
+          "polygon_norm": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 3,
+            "title": "Polygon Norm"
+          },
+          "homography": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homography"
+          },
+          "rotation_deg": {
+            "type": "integer",
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "title": "Rotation Deg",
+            "default": 0
+          },
+          "mirror_x": {
+            "type": "boolean",
+            "title": "Mirror X",
+            "default": false
+          },
+          "mirror_y": {
+            "type": "boolean",
+            "title": "Mirror Y",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "zone_id",
+          "polygon_norm"
+        ],
+        "title": "ZoneCalibrationSchema"
+      }
+    }
+  }
+}

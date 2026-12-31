@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://livefelt.local/schemas/rules.schema.json",
+  "title": "TableRules",
+  "description": "Configurable Blackjack table rules for LiveFelt Blackjack.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "deck_count": {
+      "type": "integer",
+      "enum": [1, 2, 4, 6, 8],
+      "default": 6,
+      "description": "Number of standard 52-card decks in the shoe."
+    },
+    "dealer_hits_soft_17": {
+      "type": "boolean",
+      "default": false,
+      "description": "false = dealer stands on soft 17 (S17); true = dealer hits soft 17 (H17)."
+    },
+    "blackjack_payout": {
+      "type": "string",
+      "enum": ["3:2", "6:5"],
+      "default": "3:2",
+      "description": "Natural blackjack payout ratio."
+    },
+    "allow_das": {
+      "type": "boolean",
+      "default": true,
+      "description": "Allow double down after split (except split Aces)."
+    },
+    "max_splits": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3,
+      "default": 3,
+      "description": "Maximum number of splits per seat (3 splits = up to 4 hands)."
+    },
+    "allow_late_surrender": {
+      "type": "boolean",
+      "default": true,
+      "description": "Allow late surrender on the initial 2 cards of a non-split hand."
+    },
+    "allow_insurance": {
+      "type": "boolean",
+      "default": true,
+      "description": "Offer insurance (2:1) when the dealer up-card is an Ace."
+    },
+    "penetration_threshold": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1,
+      "default": 0.75,
+      "description": "Fraction of shoe dealt before needs_reshuffle is flagged."
+    },
+    "min_bet": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 10,
+      "description": "Minimum play-money chip wager per hand."
+    },
+    "max_bet": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1000,
+      "description": "Maximum play-money chip wager per hand."
+    },
+    "active_seats": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "default": ["PLAYER_1"],
+      "items": {
+        "type": "string",
+        "enum": ["PLAYER_1", "PLAYER_2", "PLAYER_3", "PLAYER_4", "PLAYER_5", "PLAYER_6", "PLAYER_7"]
+      },
+      "description": "Active player seats on the table (up to 7 seats, defaulting to PLAYER_1)."
+    },
+    "max_seats": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 7,
+      "default": 5,
+      "description": "Maximum number of seats shown on the table arc (default 5, up to 7)."
+    },
+    "allow_side_bets": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow Perfect Pairs and 21+3 virtual side bets."
+    },
+    "allow_bet_behind": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow players or spectators to place virtual Bet Behind wagers."
+    },
+    "turn_order": {
+      "type": "string",
+      "enum": ["LEFT_TO_RIGHT", "RIGHT_TO_LEFT"],
+      "default": "LEFT_TO_RIGHT",
+      "description": "Seat turn progression order."
+    },
+    "betting_timer_seconds": {
+      "type": ["integer", "null"],
+      "minimum": 5,
+      "maximum": 120,
+      "default": null,
+      "description": "Time after the first main bet. Null uses 15 seconds."
+    },
+    "decision_timer_seconds": { "type": "integer", "minimum": 5, "maximum": 120, "default": 20 },
+    "host_override": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow the table host to act on behalf of any seated player."
+    }
+  },
+  "required": [
+    "deck_count",
+    "dealer_hits_soft_17",
+    "blackjack_payout",
+    "allow_das",
+    "max_splits",
+    "allow_late_surrender",
+    "allow_insurance",
+    "penetration_threshold",
+    "min_bet",
+    "max_bet",
+    "active_seats"
+  ]
+}

@@ -1,0 +1,253 @@
+"""Detectors return raw-camera normalized xyxy boxes, independent of calibration."""
+
+import ast
+import logging
+from pathlib import Path
+from typing import Protocol
+
+import cv2
+import numpy as np
+
+from .class_map import class_map
+
+log = logging.getLogger(__name__)
+
+
+class Detector(Protocol):
+    def detect(self, frame: np.ndarray) -> list[dict]: ...
+
+
+class StubSimulatorDetector:
+    def detect(self, frame):
+        return []
+
+
+def postprocess(
+    output, names, size, threshold=0.25, iou=0.45, padding=(0, 0), content=None
+):
+    rows = np.asarray(output, dtype=np.float32)[0]
+    width, height = content or size
+    if rows.ndim != 2:
+        raise ValueError(f"Unsupported output0 shape {rows.shape}")
+    if rows.shape[1] == 6:
+        rows = rows[np.isfinite(rows).all(axis=1) & (rows[:, 4] >= threshold)]
+    elif rows.shape[0] == 4 + len(names):
+        xywh = rows[:4].T
+        scores = rows[4:].T
+        indices = scores.argmax(axis=1)
+        conf = scores.max(axis=1)
+        mask = (conf >= threshold) & np.isfinite(conf) & np.isfinite(xywh).all(axis=1)
+        if not mask.any():
+            return []
+        boxes = xywh[mask]
+        conf, indices = conf[mask], indices[mask]
+        boxes[:, :2] -= boxes[:, 2:] / 2
+        keep = cv2.dnn.NMSBoxesBatched(
+            boxes.tolist(), conf.tolist(), indices.tolist(), threshold, iou
+        )
+        boxes[:, 2:] += boxes[:, :2]
+        rows = np.column_stack((boxes, conf, indices))[
+            np.asarray(keep, dtype=int).reshape(-1)
+        ]
+    else:
+        raise ValueError(f"Expected raw or end-to-end output0, got {rows.shape}")
+    result = []
+    for row in rows:
+        score, idx = map(float, row[4:])
+        if not idx.is_integer() or not 0 <= idx < len(names) or not 0 < score <= 1:
+            raise ValueError("Invalid detection score or class")
+        box = np.clip(
+            (row[:4] - np.tile(padding, 2)) / [width, height, width, height], 0, 1
+        )
+        if box[2] > box[0] and box[3] > box[1]:
+            result.append(
+                {
+                    "card_code": names[int(idx)],
+                    "confidence": score,
+                    "bbox_norm": box.tolist(),
+                }
+            )
+    return result
+
+
+class ONNXServerDetector:
+    def __init__(self, path, threshold=0.25, providers=None):
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        self.session = ort.InferenceSession(
+            str(path), options, providers=providers or ["CPUExecutionProvider"]
+        )
+        meta = self.session.get_modelmeta().custom_metadata_map
+        self.metadata = {}
+        for key in ("names", "task", "imgsz", "stride", "batch", "end2end", "args"):
+            value = meta.get(key)
+            try:
+                self.metadata[key] = ast.literal_eval(value)
+            except (ValueError, SyntaxError):
+                self.metadata[key] = value
+        if self.metadata["task"] not in (None, "detect"):
+            raise ValueError("Expected a detection model")
+        self.names = class_map(self.metadata["names"] or [])
+        output = next(
+            (o for o in self.session.get_outputs() if o.name == "output0"), None
+        )
+        if output is None or len(output.shape) != 3:
+            raise ValueError("Expected output0 with three dimensions")
+        _, rows, columns = output.shape
+        if (
+            isinstance(rows, int)
+            and isinstance(columns, int)
+            and columns != 6
+            and rows != 4 + len(self.names)
+        ):
+            raise ValueError(f"Unsupported output0 shape {output.shape}")
+        (inp,) = self.session.get_inputs()
+        if inp.name != "images" or inp.type not in ("tensor(float)", "tensor(float16)"):
+            raise ValueError("Expected float images input")
+        n, channels, h, w = inp.shape
+        self.batch = n if isinstance(n, int) else 1
+        size = self.metadata["imgsz"] or [640, 640]
+        if isinstance(size, int):
+            size = [size, size]
+        self.dynamic = not isinstance(h, int) and not isinstance(w, int)
+        self.stride = int(self.metadata["stride"] or 32)
+        self.h = h if isinstance(h, int) else size[0]
+        self.w = w if isinstance(w, int) else size[1]
+        if (
+            channels != 3
+            or not 1 <= self.batch <= 16
+            or not 1 <= min(self.w, self.h) <= max(self.w, self.h) <= 4096
+        ):
+            raise ValueError("Bad image shape")
+        self.dtype = np.float16 if "16" in inp.type else np.float32
+        self.threshold = threshold
+
+    def detect(self, frame, *, table_crop=False):
+        h, w = frame.shape[:2]
+        target_w, target_h = self.w, self.h
+        # The 768px dynamic corner model benefits from more samples per index.
+        # Keep the shared session immutable across concurrent tables.
+        if (
+            table_crop
+            and self.dynamic
+            and self.w == self.h == 768
+            and max(w, h) >= 720
+            and self.stride == 32
+        ):
+            target_w = target_h = 960
+        scale = min(target_w / w, target_h / h)
+        width, height = max(1, round(w * scale)), max(1, round(h * scale))
+        if self.dynamic and 1 <= self.stride <= 128:
+            # Skip unused letterbox bands when the graph accepts rectangular inputs.
+            target_w = width + (target_w - width) % self.stride
+            target_h = height + (target_h - height) % self.stride
+        x, y = (target_w - width) // 2, (target_h - height) // 2
+        canvas = np.full((target_h, target_w, 3), 114, np.uint8)
+        canvas[y : y + height, x : x + width] = cv2.resize(frame, (width, height))
+        tensor = np.ascontiguousarray(
+            canvas[:, :, ::-1].transpose(2, 0, 1), dtype=self.dtype
+        )
+        tensor /= 255
+        batch = np.repeat(tensor[None], self.batch, axis=0)
+        (out,) = self.session.run(["output0"], {"images": batch})
+        return postprocess(
+            out,
+            self.names,
+            (target_w, target_h),
+            self.threshold,
+            padding=(x, y),
+            content=(width, height),
+        )
+
+
+class YOLO26PyTorchDetector:
+    def __init__(self, path, threshold=0.25, imgsz=640, *, nms=None, device=None):
+        from ultralytics import YOLO
+
+        self.model = YOLO(str(path))
+        self.names = class_map(self.model.names)
+        self.threshold = threshold
+        self.imgsz = imgsz
+        self.rect = False
+        self.nms = nms
+        self.device = device
+
+    def detect(self, frame):
+        result = self.model.predict(
+            frame,
+            conf=self.threshold,
+            imgsz=self.imgsz,
+            verbose=False,
+            rect=self.rect,
+            iou=0.45,
+            nms=self.nms,
+            device=self.device,
+        )[0]
+        return [
+            {"card_code": self.names[int(c)], "confidence": float(s), "bbox_norm": b}
+            for c, s, b in zip(
+                result.boxes.cls.tolist(),
+                result.boxes.conf.tolist(),
+                result.boxes.xyxyn.tolist(),
+            )
+        ]
+
+
+def load_detector(path):
+    if not path or not Path(path).is_file():
+        log.warning(
+            "No card model at %s. Simulator/manual mode with quality monitoring.", path
+        )
+        return StubSimulatorDetector()
+    if Path(path).suffix.lower() == ".onnx":
+        return ONNXServerDetector(path)
+    if Path(path).suffix.lower() == ".pt":
+        return YOLO26PyTorchDetector(path)
+    raise ValueError("Expected .onnx or trusted .pt weights")
+
+
+def detect_calibrated(detector, frame, calibration):
+    """Run one inference on the visible tabletop, returning raw camera coordinates."""
+    zones = calibration.get("zones") or []
+    corners = (calibration.get("thresholds") or {}).get("homographyCorners")
+    if not zones or zones[0].get("homography") is None or corners is None:
+        return detector.detect(frame)
+    try:
+        points = np.array(corners, dtype=np.float64)
+    except (TypeError, ValueError):
+        return detector.detect(frame)
+    if (
+        points.shape != (4, 2)
+        or not np.isfinite(points).all()
+        or np.any((points < 0) | (points > 1))
+    ):
+        return detector.detect(frame)
+    # Calibration is drawn after mirrors and clockwise rotation, before warp.
+    z = zones[0]
+    for _ in range(z.get("rotation_deg", 0) // 90):
+        points = np.column_stack((points[:, 1], 1 - points[:, 0]))
+    for axis, key in enumerate(("mirror_x", "mirror_y")):
+        if z.get(key):
+            points[:, axis] = 1 - points[:, axis]
+    h, w = frame.shape[:2]
+    x, y = np.floor(points.min(axis=0) * [w, h] + 1e-8).astype(int)
+    right, bottom = np.floor(points.max(axis=0) * [w, h] + 1e-8).astype(int)
+    if (
+        right - x < w * 0.15
+        or bottom - y < h * 0.15
+        or (right - x) * (bottom - y) >= 0.95 * w * h
+    ):
+        return detector.detect(frame)
+    crop = frame[y:bottom, x:right]
+    if isinstance(detector, ONNXServerDetector):
+        detections = detector.detect(crop, table_crop=True)
+    else:
+        detections = detector.detect(crop)
+    mapped = []
+    for det in detections:
+        box = np.asarray(det["bbox_norm"]).reshape(2, 2)
+        raw = (box * [right - x, bottom - y] + [x, y]) / [w, h]
+        mapped.append({**det, "bbox_norm": raw.ravel().tolist()})
+    return mapped
