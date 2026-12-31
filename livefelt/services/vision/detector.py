@@ -124,11 +124,6 @@ class ONNXServerDetector:
             or not 1 <= min(self.w, self.h) <= max(self.w, self.h) <= 4096
         ):
             raise ValueError("Bad image shape")
-        if (
-            constrained and self.dynamic and Path(path).name == "lgd-gen3.onnx"
-            and self.w == self.h == 640 and self.stride == 32
-        ):
-            self.w = self.h = 512
         self.dtype = np.float16 if "16" in inp.type else np.float32
         self.threshold = threshold
 
