@@ -22,7 +22,7 @@ module.exports=function startEngine(){
     PUBLIC_BASE_URL:env.PUBLIC_BASE_URL,CORS_ORIGINS:env.PUBLIC_BASE_URL,
     MODEL_PATH:'services/vision/models/lgd-gen3.onnx'
   }}
-  const python=join(__dirname,'.venv/bin/python')
+  const python=join(__dirname,'.blackjack-runtime/bin/python')
   execFileSync(python,['-B','-m','alembic','upgrade','head'],opts)
   const api=spawn(python,['-B','-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8105','--no-access-log','--log-level','warning'],opts)
   api.on('exit',code=>process.exit(code??1))
