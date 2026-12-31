@@ -3,6 +3,9 @@ if (process.env.RENDER === 'true') {
   const {execFileSync}=require('node:child_process')
   const {join}=require('node:path')
   const run=(file,args)=>execFileSync(file,args,{stdio:'inherit'})
+  delete process.env.UV_NO_MANAGED_PYTHON
+  delete process.env.UV_PYTHON_PREFERENCE
+  process.env.UV_PYTHON_DOWNLOADS='automatic'
   process.env.UV_PYTHON_INSTALL_DIR=join(__dirname,'.python')
   process.env.UV_LINK_MODE='copy'
   run('python3',['-m','pip','install','--target','.tools','--no-cache-dir','uv==0.9.18'])
