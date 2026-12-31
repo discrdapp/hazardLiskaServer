@@ -210,6 +210,7 @@ class VisionSession:
         self.geometry = None
         self.glare = False
         self.had_tracks = False
+        self.worker_seconds = 0.0
 
     def analyze(self, jpeg, cal, now, phase, allowed, round_id):
         geometry = cal["zones"]
@@ -237,6 +238,7 @@ class VisionSession:
                 result.inference_ms + 1000 * (time.perf_counter() - started), 2
             )
         settings = {**cal["thresholds"], "_live_consensus": bool(cal.get("_phone"))}
+        settings["_worker_seconds"] = self.worker_seconds if cal.get("_phone") else 0.0
         if cal.get("_phone") and phase == "PLAYER_TURN":
             settings["_dealt_faces"] = [
                 c["card_code"]
@@ -417,4 +419,5 @@ class VisionSession:
                 ),
             )
         self.had_tracks = bool(tracks)
+        self.worker_seconds = time.monotonic() - pending.received_at
         return result, outbound

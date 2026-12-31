@@ -265,9 +265,12 @@ class Tracker:
             else:
                 available.remove(track)
             age = now - track.seen
+            # A slow worker skips frames. Only extend continuity for consecutive
+            # observations, never after a frame where the card was absent.
+            gap = 1.5 if track.missed else 1.5 + min(10.0, max(0.0, cfg.get("_worker_seconds", 0.0)))
             if (
                 track.state in ("COMMITTED", "REVIEW")
-                and age > 1.5
+                and age > gap
                 and phase == "PLAYER_TURN"
             ):
                 track.review = True
@@ -295,7 +298,7 @@ class Tracker:
                 score = track.locked_score
             else:
                 # Smooth the preview too, but never carry preview votes into a deal.
-                if track.missed or age > 1.5 or eligible != track.eligible:
+                if track.missed or age > gap or eligible != track.eligible:
                     track.count = 0
                     track.votes.clear()
                 track.eligible = eligible
