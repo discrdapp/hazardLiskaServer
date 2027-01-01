@@ -77,6 +77,7 @@ class TableRulesSchema(BaseModel):
     max_bet: int = Field(default=1000, ge=1)
     active_seats: list[SeatId] = Field(default_factory=lambda: ["PLAYER_1"], min_length=1, max_length=7)
     max_seats: int = Field(default=5, ge=1, le=7)
+    allow_multiple_seats: bool = True
     allow_side_bets: bool = False
     allow_bet_behind: bool = False
     turn_order: Literal["LEFT_TO_RIGHT", "RIGHT_TO_LEFT"] = "LEFT_TO_RIGHT"
@@ -108,6 +109,7 @@ class TableRulesPatchSchema(BaseModel):
     max_bet: int | None = Field(default=None, ge=1)
     active_seats: list[SeatId] | None = Field(default=None, min_length=1, max_length=7)
     max_seats: int | None = Field(default=None, ge=1, le=7)
+    allow_multiple_seats: bool | None = None
     allow_side_bets: bool | None = None
     allow_bet_behind: bool | None = None
     turn_order: Literal["LEFT_TO_RIGHT", "RIGHT_TO_LEFT"] | None = None

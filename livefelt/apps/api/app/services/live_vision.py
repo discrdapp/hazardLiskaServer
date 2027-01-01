@@ -201,6 +201,20 @@ def hand_already_covers(det, tracks, state, decks, review):
     return det in visible[: owners[zone]] or det not in visible
 
 
+def next_target(phase, state, allowed):
+    if phase == "INITIAL_DEAL":
+        for count in (1, 2):
+            for seat in state.get("seats", []):
+                if (seat.get("active") and seat.get("hands")
+                        and len(seat["hands"][0]["cards"]) < count):
+                    return seat["seat_id"]
+            if len(state.get("dealer", {}).get("cards", [])) < count:
+                return "DEALER"
+    if len(allowed) == 1:
+        return next(iter(allowed))
+    return None
+
+
 class VisionSession:
     def __init__(self):
         self.tracker = Tracker()
@@ -220,6 +234,11 @@ class VisionSession:
             self.reference = None
             self.initial_samples = []
         cal = {**cal, "reference": self.reference}
+        state = cal.get("state") or {}
+        zones = recognition_zones(geometry, state)
+        if cal.get("_phone"):
+            target = next_target(phase, state, allowed)
+            cal["_focus"] = next((z for z in zones if z["zone_id"] == target), None)
         result = process_frame(jpeg, cal)
         # The first JPEG after reconnect may contain a hand or an exposure
         # transition. Freeze a median baseline, never learn later mount drift.
@@ -249,7 +268,7 @@ class VisionSession:
             ]
         overlays = self.tracker.step(
             result.detections,
-            recognition_zones(geometry, cal.get("state") or {}),
+            zones,
             phase,
             now,
             allowed,

@@ -53,7 +53,7 @@ module.exports=async({app,db,broadcast,notify,boost,publishWins})=>{
   const list=filter=>history.find({version:2,...filter},{projection:{plan:0,rolledSkins:0,prizes:0}})
     .sort({_id:-1}).limit(80).toArray()
   app.get('/battles',route(async()=>({battles:await list({visibility:'Publiczny',state:{$in:['created','ready','rolling']}})})))
-  app.get('/my-battles/:userId',ownerOnly,route(async req=>({battles:await list({'users._id':req.params.userId})})))
+  app.get('/my-battles/:userId',ownerOnly,route(async req=>({battles:await list({'users._id':req.params.userId,state:'finished','rolledSkins.0':{$exists:true},users:{$not:{$elemMatch:{$eq:null}}}})})))
   app.get('/battle/:id',route(async req=>{
     const {plan,...b}=await findBattle(req.params.id)
     return b
@@ -86,7 +86,7 @@ module.exports=async({app,db,broadcast,notify,boost,publishWins})=>{
   // Single local Node worker. A seat is claimed once via Mongo compare-and-set.
   async function seat(req,bot){
     const {index,userId}=req.body
-    const b=await findBattle(req.params.id)
+    const b=await findBattle(req.params.battleId)
     check(b.state==='created' && Number.isInteger(index) && b.users[index]===null,'Miejsce jest zajęte')
     check(bot?b.users[0]._id===userId:!b.users.some(u=>u?._id===userId),'Nie możesz zająć tego miejsca')
     const name=['Skibidi','Sigma','Bali','Japko'][index-1]
@@ -100,8 +100,8 @@ module.exports=async({app,db,broadcast,notify,boost,publishWins})=>{
     if(filled) launch(full)
     return {success:true,filled}
   }
-  app.post('/joinBattle/:id',ownerOnly,route(req=>seat(req,false)))
-  app.post('/addBot/:id',ownerOnly,route(req=>seat(req,true)))
+  app.post('/joinBattle/:battleId',ownerOnly,route(req=>seat(req,false)))
+  app.post('/addBot/:battleId',ownerOnly,route(req=>seat(req,true)))
 
   // Atomic per-account holds allow a restart or a failed second debit to unwind safely.
   async function cancel(b){

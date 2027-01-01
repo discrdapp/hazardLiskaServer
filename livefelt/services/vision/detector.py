@@ -127,9 +127,11 @@ class ONNXServerDetector:
         self.dtype = np.float16 if "16" in inp.type else np.float32
         self.threshold = threshold
 
-    def detect(self, frame, *, table_crop=False):
+    def detect(self, frame, *, table_crop=False, focus_size=None):
         h, w = frame.shape[:2]
         target_w, target_h = self.w, self.h
+        if focus_size is not None and self.dynamic:
+            target_w = target_h = focus_size
         # The 768px dynamic corner model benefits from more samples per index.
         # Keep the shared session immutable across concurrent tables.
         if (
@@ -211,9 +213,41 @@ def load_detector(path):
     raise ValueError("Expected .onnx or trusted .pt weights")
 
 
+def detect_focus(detector, frame, zone):
+    # Polygons live in oriented, pre-warp coordinates. Undo display transforms
+    # and keep enough margin for both indices on a card near the boundary.
+    points = np.array(zone["polygon_norm"], dtype=float)
+    for _ in range(zone.get("rotation_deg", 0) // 90):
+        points = np.column_stack((points[:, 1], 1 - points[:, 0]))
+    for axis, key in enumerate(("mirror_x", "mirror_y")):
+        if zone.get(key):
+            points[:, axis] = 1 - points[:, axis]
+    h, w = frame.shape[:2]
+    x, y = np.floor(np.maximum(0, points.min(axis=0) - .035) * [w, h]).astype(int)
+    r, b = np.ceil(np.minimum(1, points.max(axis=0) + .035) * [w, h]).astype(int)
+    if min(r-x,b-y) < 32 or (r-x)*(b-y) > .75*w*h:
+        return None
+    # Maintain at least the full-table model's pixel density at each corner.
+    edge = max(r-x,b-y)
+    size = min(640, max(320, int(np.ceil(640 * edge / max(w,h) / 32)) * 32))
+    predictions = detector.detect(frame[y:b,x:r], focus_size=size)
+    mapped = []
+    for det in predictions:
+        box = np.asarray(det["bbox_norm"]).reshape(2, 2)
+        raw = (box * [r-x,b-y] + [x,y]) / [w,h]
+        mapped.append({**det, "bbox_norm": raw.ravel().tolist()})
+    return mapped
+
+
 def detect_calibrated(detector, frame, calibration):
     """Run one inference on the visible tabletop, returning raw camera coordinates."""
     zones = calibration.get("zones") or []
+    focus = calibration.get("_focus")
+    if (focus and os.getenv("VISION_LOW_CPU") == "1" and isinstance(detector, ONNXServerDetector)
+            and detector.dynamic and detector.w == detector.h == 640 and detector.stride == 32):
+        result = detect_focus(detector, frame, focus)
+        if result is not None:
+            return result
     corners = (calibration.get("thresholds") or {}).get("homographyCorners")
     if not zones or zones[0].get("homography") is None or corners is None:
         return detector.detect(frame)

@@ -26,6 +26,6 @@ def confirmed_admin(settings, token, user_id):
         response.raise_for_status()
         data = response.json()
         expected = uuid.uuid5(uuid.NAMESPACE_URL, "hazardliska:users:" + data["id"])
-        return str(expected) == user_id and data.get("dealer") is True
+        return (user_id is None or str(expected) == user_id) and data.get("dealer") is True
     except (httpx.HTTPError, ValueError, TypeError, KeyError):
         return False

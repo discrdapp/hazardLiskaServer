@@ -57,6 +57,7 @@ export interface TableRules {
   max_bet: number;
   active_seats: SeatId[];
   max_seats?: number;
+  allow_multiple_seats?: boolean;
   allow_side_bets?: boolean;
   allow_bet_behind?: boolean;
   turn_order?: TurnOrder;

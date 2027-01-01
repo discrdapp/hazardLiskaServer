@@ -54,6 +54,58 @@ from app.services.vision_intake import (
 
 logger = logging.getLogger(__name__)
 
+# Single engine process. Count table connections, not preview or camera sockets.
+_presence = {}
+_departures = set()
+
+
+def _release_seats(key):
+    from app.api.routes.tables import leave_seat
+    from app.db.models import TableSeat
+    from app.schemas.api import LeaveSeatRequest
+
+    table_id, user_id = key
+    with get_session_factory()() as db:
+        table = db.get(BlackjackTable, table_id)
+        user = db.get(User, user_id)
+        if not table or not user or table.status == "ARCHIVED":
+            return
+        seats = list(db.scalars(select(TableSeat.seat_id).filter_by(
+            table_id=table_id, occupant_user_id=user_id)))
+        for seat in seats:
+            db.execute(select(BlackjackTable.id).filter_by(id=table_id).with_for_update())
+            if key in _presence:
+                return
+            if db.scalar(select(TableSeat.id).filter_by(table_id=table_id, seat_id=seat,
+                                                       occupant_user_id=user_id)) is None:
+                continue
+            leave_seat(seat, LeaveSeatRequest(sit_out_next_round=True), table, db, user)
+
+
+async def _expire_presence(key, marker):
+    await asyncio.sleep(10)
+    if _presence.get(key) is not marker or marker:
+        return
+    _presence.pop(key)
+    try:
+        await asyncio.to_thread(_release_seats, key)
+    except Exception:
+        logger.exception("Could not release disconnected player's seats")
+
+
+def _connected(key, queue):
+    _presence.setdefault(key, set()).add(queue)
+
+
+def _disconnected(key, queue):
+    sockets = _presence[key]
+    sockets.discard(queue)
+    if not sockets:
+        marker = _presence[key] = set()
+        task = asyncio.create_task(_expire_presence(key, marker))
+        _departures.add(task)
+        task.add_done_callback(_departures.discard)
+
 router = APIRouter(tags=["websocket"])
 
 
@@ -210,6 +262,7 @@ async def table_websocket(websocket: WebSocket, table_id: str) -> None:
             logger.debug("WebSocket forward loop ended for table %s", owned_table_id)
 
     forward_task = asyncio.create_task(_forward_bus_events())
+    _connected((owned_table_id, user_id), queue)
 
     try:
         while True:
@@ -388,6 +441,7 @@ async def table_websocket(websocket: WebSocket, table_id: str) -> None:
     except Exception as exc:
         logger.exception("WebSocket error on table %s: %s", owned_table_id, exc)
     finally:
+        _disconnected((owned_table_id, user_id), queue)
         forward_task.cancel()
         try:
             await forward_task
@@ -437,12 +491,30 @@ def _authenticate_camera_ws(
         return pairing.id, (pairing.device_label or "Companion Phone"), None, None
 
 
-def _load_camera_calibration_payload(table_id: str, internal: bool = False) -> tuple[dict, int]:
+def _load_camera_calibration_payload(table_id: str, internal: bool = False, pairing_id: str | None = None):
+    from app.db.models import Round
+    # A single snapshot and database round trip for frame authorization,
+    # calibration and turn state, even when PostgreSQL is in another region.
     with get_session_factory()() as db:
-        table = db.execute(select(BlackjackTable).where(BlackjackTable.id == table_id)).scalar_one_or_none()
-        zones_rows = db.execute(
-            select(TableZone).where(TableZone.table_id == table_id).order_by(TableZone.zone_id.asc())
-        ).scalars().all()
+        latest = (select(Round.id).where(Round.table_id == table_id)
+                  .order_by(Round.round_number.desc()).limit(1).correlate(None).scalar_subquery())
+        query = (select(BlackjackTable, TableZone, Round).select_from(BlackjackTable)
+                 .outerjoin(TableZone, TableZone.table_id == BlackjackTable.id)
+                 .outerjoin(Round, Round.id == latest)
+                 .where(BlackjackTable.id == table_id).order_by(TableZone.zone_id))
+        if pairing_id:
+            query = query.join(CameraPairing, CameraPairing.table_id == BlackjackTable.id).where(
+                CameraPairing.id == pairing_id, CameraPairing.status == "ACTIVE").add_columns(CameraPairing)
+        rows = db.execute(query).all()
+        if pairing_id:
+            if not rows:
+                return None
+            pairing = rows[0][3]
+            expiry = ensure_utc(pairing.session_expires_at or pairing.expires_at)
+            if not expiry or expiry <= utcnow():
+                return None
+        table, latest_round = (rows[0][0], rows[0][2]) if rows else (None, None)
+        zones_rows = [r[1] for r in rows if r[1] is not None]
         if zones_rows:
             zones = [
                 ZoneCalibrationSchema(
@@ -457,7 +529,6 @@ def _load_camera_calibration_payload(table_id: str, internal: bool = False) -> t
             ]
         else:
             zones = clone_default_zones()
-        latest_round = get_latest_round(db, table_id)
         target_fps = target_fps_for_fsm(latest_round.fsm_state if latest_round else None)
         thresholds = dict(table.thresholds_json or {}) if table else {}
         return (
@@ -505,15 +576,6 @@ def _touch_pairing_last_seen(pairing_id: str) -> bool:
         pairing.last_seen_at = utcnow()
         db.commit()
         return True
-
-
-def _is_pairing_still_active(pairing_id: str) -> bool:
-    with get_session_factory()() as db:
-        pairing = db.execute(select(CameraPairing).where(CameraPairing.id == pairing_id)).scalar_one_or_none()
-        if pairing is None or pairing.status != "ACTIVE":
-            return False
-        exp = ensure_utc(pairing.session_expires_at or pairing.expires_at)
-        return exp is not None and exp > utcnow()
 
 
 def _small_preview(image, frame: PendingCameraFrame, viewers: int):
@@ -645,7 +707,8 @@ async def camera_websocket(websocket: WebSocket, table_id: str) -> None:
         try:
             while True:
                 pending = await conn.slot.get()
-                if not await asyncio.to_thread(_is_pairing_still_active, conn.pairing_id):
+                context = await asyncio.to_thread(_load_camera_calibration_payload, table_id, True, conn.pairing_id)
+                if context is None:
                     conn.closed_by_revoke = True
                     try:
                         await websocket.close(code=4401, reason="Pairing revoked by host.")
@@ -653,7 +716,7 @@ async def camera_websocket(websocket: WebSocket, table_id: str) -> None:
                         pass
                     return
 
-                cal_data, target_fps = await asyncio.to_thread(_load_camera_calibration_payload, table_id, True)
+                cal_data, target_fps = context
                 conn.target_fps = target_fps
 
                 try:

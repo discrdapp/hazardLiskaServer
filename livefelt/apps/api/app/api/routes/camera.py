@@ -289,6 +289,10 @@ def claim_camera_pairing(
     settings: Settings = Depends(get_settings),
 ) -> CameraPairingClaimResponse:
     hub = get_camera_hub()
+    if settings.hazard_identity_url and request.cookies.get("token"):
+        from app.core.dealer import confirmed_admin
+        if not confirmed_admin(settings, request.cookies["token"], None):
+            raise HTTPException(status_code=403, detail="Only administrators can pair a camera while signed in.")
     ip_key = _client_ip(request)
     allowed, retry_after = hub.claim_limiter.allow(ip_key, settings.camera_claim_rate_limit_per_min)
     if not allowed:

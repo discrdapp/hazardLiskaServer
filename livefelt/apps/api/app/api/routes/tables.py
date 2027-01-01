@@ -412,6 +412,8 @@ def sit_at_seat(
             detail=f"Seat {seat_id} exceeds table max_seats ({max_seats}).",
         )
 
+    if already_seated and not body.is_local_guest and not table.rules_json.get("allow_multiple_seats", True):
+        raise HTTPException(status_code=409, detail="Only one seat per player is allowed at this table.")
     if body.is_local_guest and not is_host:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -588,6 +590,11 @@ def patch_table_rules(
     before_rules = dict(table.rules_json)
     updates = payload.model_dump(exclude_unset=True, exclude_none=True)
     merged = {**before_rules, **updates}
+    if updates.get("allow_multiple_seats") is False:
+        owners = list(db.scalars(select(TableSeat.occupant_user_id).filter_by(table_id=table.id)
+                                 .where(TableSeat.occupant_user_id.is_not(None))))
+        if len(owners) != len(set(owners)):
+            raise HTTPException(status_code=409, detail="Release extra seats before enabling one seat per player.")
     if "max_seats" in updates:
         capacity = updates["max_seats"]
         occupied = db.scalars(select(TableSeat.seat_id).where(TableSeat.table_id == table.id))

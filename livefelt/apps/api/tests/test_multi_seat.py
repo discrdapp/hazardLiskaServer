@@ -357,3 +357,22 @@ def test_capacity_cannot_hide_occupied_seat(multi_env):
     assert host.post(base + "/seats/PLAYER_2/leave", json={}).status_code == 200
     assert host.patch(base + "/rules", json={"max_seats": 1}).status_code == 200
     assert host.post(base + "/seats/PLAYER_2/sit", json={}).status_code == 422
+
+
+def test_seat_limit_and_disconnect(multi_env):
+    from app.api.routes.ws import _release_seats
+    from app.db.models import TableSeat
+    _, app = multi_env
+    host = TestClient(app)
+    host.post("/api/v1/auth/guest", json={"display_name": "Host"})
+    table_id = host.post("/api/v1/tables", json={"name":"Test","rules":{"allow_multiple_seats":False}}).json()["id"]
+    base = "/api/v1/tables/" + table_id
+    assert host.post(base + "/seats/PLAYER_1/sit", json={}).status_code == 200
+    assert host.post(base + "/seats/PLAYER_2/sit", json={}).status_code == 409
+    assert host.patch(base + "/rules", json={"allow_multiple_seats":True}).status_code == 200
+    assert host.post(base + "/seats/PLAYER_2/sit", json={}).status_code == 200
+    assert host.patch(base + "/rules", json={"allow_multiple_seats":False}).status_code == 409
+    with get_session_factory()() as db:
+        user_id = db.query(TableSeat).filter_by(table_id=table_id).first().occupant_user_id
+    _release_seats((table_id,user_id))
+    assert not host.get(base).json()["table_seats"]

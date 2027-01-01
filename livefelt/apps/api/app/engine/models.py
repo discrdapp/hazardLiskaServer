@@ -69,6 +69,7 @@ class TableRules:
     max_bet: int = 1000
     active_seats: tuple[str, ...] = ("PLAYER_1",)
     max_seats: int = 5
+    allow_multiple_seats: bool = True
     allow_side_bets: bool = False
     allow_bet_behind: bool = False
     turn_order: str = "LEFT_TO_RIGHT"
@@ -144,6 +145,7 @@ class TableRules:
             "max_bet": self.max_bet,
             "active_seats": list(self.active_seats),
             "max_seats": self.max_seats,
+            "allow_multiple_seats": self.allow_multiple_seats,
             "allow_side_bets": self.allow_side_bets,
             "allow_bet_behind": self.allow_bet_behind,
             "turn_order": self.turn_order,
@@ -169,6 +171,7 @@ class TableRules:
             max_bet=data.get("max_bet", 1000),
             active_seats=tuple(seats),
             max_seats=int(data.get("max_seats", 5)),
+            allow_multiple_seats=bool(data.get("allow_multiple_seats", True)),
             allow_side_bets=bool(data.get("allow_side_bets", False)),
             allow_bet_behind=bool(data.get("allow_bet_behind", False)),
             turn_order=str(data.get("turn_order", "LEFT_TO_RIGHT")),
