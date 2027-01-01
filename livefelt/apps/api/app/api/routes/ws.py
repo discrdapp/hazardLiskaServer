@@ -256,6 +256,7 @@ async def table_websocket(websocket: WebSocket, table_id: str) -> None:
     # Send initial authoritative snapshot immediately on connect.
     initial_seq = bus.latest_seq(owned_table_id)
     snapshot_payload = await asyncio.to_thread(_build_snapshot_payload, owned_table_id, latest_seq=initial_seq)
+    snapshot_payload["gpu_corners"] = dealer
     await safe_send_parts("TABLE_SNAPSHOT", initial_seq, snapshot_payload)
 
     async def _forward_bus_events() -> None:
@@ -274,6 +275,10 @@ async def table_websocket(websocket: WebSocket, table_id: str) -> None:
     try:
         while True:
             raw_msg = await websocket.receive_json()
+            if isinstance(raw_msg,dict) and raw_msg.get("type") == "GPU_CORNERS":
+                from app.services.gpu_assist import accept_points
+                accept_points(get_camera_hub().get_connection(owned_table_id),raw_msg,dealer)
+                continue
             try:
                 msg = WSClientMessage.model_validate(raw_msg)
             except ValidationError as exc:

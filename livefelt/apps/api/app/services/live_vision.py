@@ -225,6 +225,7 @@ class VisionSession:
         self.glare = False
         self.had_tracks = False
         self.worker_seconds = 0.0
+        self.previous_indices = None
         self.focus_key = None
         self.attempt = 0
         self.focus_streak = 0
@@ -233,6 +234,7 @@ class VisionSession:
         geometry = cal["zones"]
         if self.geometry != geometry:
             self.tracker = Tracker()
+            self.previous_indices = None
             self.geometry = geometry
             self.reference = None
             self.initial_samples = []
@@ -247,11 +249,17 @@ class VisionSession:
             key = (round_id, phase, target, state.get("active_hand_index"), bool(allowed))
             if key != self.focus_key:
                 self.focus_key, self.attempt = key, 0
+                self.previous_indices = None
             # Give each crop consecutive observations to stabilize, including
             # single-corner reads. Never reuse predictions from an earlier frame.
             cal["_retry"] = self.attempt % 8 >= 5
             cal["_focus"] = next((z for z in zones if z["zone_id"] == target), None)
+            if allowed and not cal["_retry"] and not awaiting_back(state):
+                from app.services.gpu_assist import confirmation_points
+                cal["_confirm"] = confirmation_points(cal.get("_gpu"),self.previous_indices,zones,target)
         result = process_frame(jpeg, cal)
+        # Alternate a complete seat scan with at most one narrow confirmation.
+        self.previous_indices = None if cal.get("_confirm") else result.detections
         # The first JPEG after reconnect may contain a hand or an exposure
         # transition. Freeze a median baseline, never learn later mount drift.
         if len(self.initial_samples) < 5 and cal.get("reference") is not None:
@@ -312,7 +320,7 @@ class VisionSession:
         initial = self.geometry is None
         result, tracks = self.analyze(
             pending.jpeg_bytes,
-            {**cal, "_phone": True},
+            {**cal, "_phone": True, "_gpu": getattr(conn,"gpu_sample",None)},
             pending.received_at,
             phase,
             allowed_zones(phase, state),

@@ -230,7 +230,7 @@ def felt_bounds(frame, bounds):
             min(b,y+max(j+d for _,j,_,d in boxes)+dy))
 
 
-def detect_focus(detector, frame, zone, *, retry=False):
+def detect_focus(detector, frame, zone, *, retry=False, confirm=None):
     # Polygons live in oriented, pre-warp coordinates. Undo display transforms
     # and keep enough margin for both indices on a card near the boundary.
     points = np.array(zone["polygon_norm"], dtype=float)
@@ -249,6 +249,16 @@ def detect_focus(detector, frame, zone, *, retry=False):
     if tight is not None:
         x,y,r,b = tight
     minimum = 224 if tight else 320
+    if confirm and not retry:
+        # Only coordinates from the previous server inference can reach here.
+        # Keep context on every side of each index. Never magnify a wide crop.
+        margin = .07 * max(w,h)
+        pts = np.asarray(confirm)*[w,h]
+        l,t = np.maximum(0,np.floor(pts.min(axis=0)-margin)).astype(int)
+        right,bottom = np.minimum([w,h],np.ceil(pts.max(axis=0)+margin)).astype(int)
+        if max(right-l,bottom-t) < .31*max(w,h) and min(right-l,bottom-t)>=48:
+            x,y,r,b = l,t,right,bottom
+            minimum = 128
     if retry:
         minimum = 384
     edge = max(r-x,b-y)
@@ -268,7 +278,7 @@ def detect_calibrated(detector, frame, calibration):
     focus = calibration.get("_focus")
     if (focus and os.getenv("VISION_LOW_CPU") == "1" and isinstance(detector, ONNXServerDetector)
             and detector.dynamic and detector.w == detector.h == 640 and detector.stride == 32):
-        result = detect_focus(detector, frame, focus, retry=calibration.get("_retry", False))
+        result = detect_focus(detector, frame, focus, retry=calibration.get("_retry", False), confirm=calibration.get("_confirm"))
         if result is not None:
             return result
     corners = (calibration.get("thresholds") or {}).get("homographyCorners")

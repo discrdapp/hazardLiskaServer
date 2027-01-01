@@ -142,6 +142,7 @@ class CameraConnection:
     glare_zones: list[dict[str, Any]] = field(default_factory=list)
     blur_score: float | None = None
     paused: bool = False
+    gpu_sample: tuple[float,list] | None = None
     last_preview_relay_at: float = 0.0
     last_status_relay_at: float = 0.0
     last_db_seen_at: float = 0.0
