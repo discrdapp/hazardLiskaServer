@@ -127,7 +127,13 @@ def default_process_frame(jpeg_bytes, calibration=None):
         return result
     result.format_valid = True
     result.image = image
-    result.detections = associate_faces(image, detect_calibrated(detector, image, cal))
+    detections = None
+    if cal.get("_phone"):
+        from app.services.vision_worker import worker
+        detections = worker.detect(jpeg_bytes, cal)
+    if detections is None:
+        detections = detect_calibrated(detector, image, cal)
+    result.detections = associate_faces(image, detections)
     zones = cal.get("zones", [])
     focus = {projected(d["bbox_norm"], zones)[0] for d in result.detections} - {
         "OUT_OF_ZONE",

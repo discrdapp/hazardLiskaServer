@@ -19,6 +19,8 @@ function mountSocketAccess(app) {
   })
   return function authorize(req) {
     if (!origin || !req.url.startsWith('/ws/')) return true
+    // FastAPI checks the worker bearer key before accepting this exact route.
+    if (req.url==='/ws/vision-worker') return !req.headers.origin && !!process.env.VISION_WORKER_KEY
     if (req.headers.origin!==origin) return false
     const url=new URL(req.url,'http://localhost')
     if (url.pathname.startsWith('/ws/camera/')) return true

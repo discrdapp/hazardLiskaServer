@@ -109,6 +109,13 @@ def _disconnected(key, queue):
 router = APIRouter(tags=["websocket"])
 
 
+@router.websocket("/ws/vision-worker")
+async def vision_worker(websocket: WebSocket):
+    from app.services.vision_worker import worker
+    await worker.serve(websocket)
+
+
+
 def _origin_is_allowed(websocket: WebSocket, settings: Settings) -> bool:
     origin = websocket.headers.get("origin")
     if not origin:

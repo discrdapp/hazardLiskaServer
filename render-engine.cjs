@@ -20,7 +20,7 @@ module.exports=function startEngine(){
     WALLET_SERVICE_KEY:env.WALLET_SERVICE_KEY,WALLET_SERVICE_URL:node+'/internal/blackjack/wallet',
     HAZARD_IDENTITY_URL:node+'/blackjack/identity',COOKIE_SECURE:'true',DEBUG_SAVE_RAW_FRAMES:'false',
     PUBLIC_BASE_URL:env.PUBLIC_BASE_URL,CORS_ORIGINS:env.PUBLIC_BASE_URL,
-    VISION_LOW_CPU:'1',MODEL_PATH:'services/vision/models/lgd-gen3.onnx'
+    VISION_WORKER_KEY:env.VISION_WORKER_KEY||'',VISION_LOW_CPU:'1',MODEL_PATH:'services/vision/models/lgd-gen3.onnx'
   }}
   const python=join(__dirname,'.blackjack-runtime/bin/python')
   execFileSync(python,['-B','-m','alembic','upgrade','head'],opts)
