@@ -1,0 +1,25 @@
+services:
+  backend:
+    environment:
+      JWT_SECRET: test-only-never-use-on-production-00000000000000000000000000000000
+      MONGO_URI: mongodb://mongo:27017/?directConnection=true
+      DATABASE_URL: postgresql://test:test@pg:5432/test
+    ports: ["127.0.0.1:18105:8080"]
+    depends_on:
+      pg:
+        condition: service_healthy
+      mongo:
+        condition: service_started
+  pg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U test"]
+      interval: 3s
+      retries: 10
+  mongo:
+    image: mongo:7
+    tmpfs: [/data/db]

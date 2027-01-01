@@ -1,0 +1,15 @@
+**
+!package*.json
+!*.js
+!*.cjs
+!ops/oracle/health.cjs
+!livefelt/apps/api/**
+!livefelt/packages/shared-types/cards.json
+!livefelt/services/vision/*.py
+**/.env*
+**/.venv
+**/__pycache__
+**/*.db*
+**/*.onnx
+**/*.npz
+**/*.pt

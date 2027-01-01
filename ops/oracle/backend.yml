@@ -1,0 +1,29 @@
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: ops/oracle/Dockerfile
+    environment:
+      RENDER: "true"
+      PUBLIC_BASE_URL: https://hazardliska.vercel.app
+      PORT: "8080"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ulimits:
+      core: 0
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "health.cjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 30s

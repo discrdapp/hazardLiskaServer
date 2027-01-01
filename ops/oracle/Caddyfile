@@ -1,0 +1,5 @@
+{$API_HOST} {
+    @private path /internal/* /ws/vision-worker
+    respond @private 404
+    reverse_proxy backend:8080
+}
