@@ -29,6 +29,7 @@ class TableEventBus:
         self.backend: str = "memory"
         self._loop: asyncio.AbstractEventLoop | None = None
         self._lock = asyncio.Lock()
+        self._camera_revision: dict[str, int] = defaultdict(int)
         self._seq_by_table: dict[str, int] = defaultdict(int)
         self._history_by_table: dict[str, deque[dict[str, Any]]] = defaultdict(
             lambda: deque(maxlen=_HISTORY_LIMIT)
@@ -78,6 +79,9 @@ class TableEventBus:
                 pass
             self._redis_client = None
 
+    def camera_revision(self, table_id: str) -> int:
+        return self._camera_revision.get(table_id, 0)
+
     def latest_seq(self, table_id: str) -> int:
         return self._seq_by_table.get(table_id, 0)
 
@@ -96,6 +100,8 @@ class TableEventBus:
         return (missed, False)
 
     def _deliver_local(self, table_id: str, envelope: dict[str, Any]) -> None:
+        if envelope["type"] not in ("PHONE_FRAME", "PHONE_STATUS", "VISION_OVERLAY"):
+            self._camera_revision[table_id] += 1
         history = self._history_by_table[table_id]
         if envelope["type"] not in ("PHONE_FRAME","VISION_OVERLAY") and (not history or envelope["seq"] > history[-1]["seq"]):
             history.append(envelope)

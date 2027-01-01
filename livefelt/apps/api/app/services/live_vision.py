@@ -8,13 +8,12 @@ import cv2
 import numpy as np
 from sqlalchemy import select
 
-from app.db.models import AuditLog, BlackjackTable, VisionEvent
+from app.db.models import AuditLog, BlackjackTable, CameraPairing, Round, Shoe, VisionEvent, utcnow
 from app.db.session import get_session_factory
 from app.schemas.ws import VisionDetectionEvent
 from app.services.camera_hub import get_camera_hub
 from app.services.deal_layout import recognition_zones
 from app.services.frame_processor import process_frame
-from app.services.game_service import get_latest_round
 from app.services.vision_intake import ingest_vision_detection
 from services.vision.card_back import awaiting_back, detect_back
 from services.vision.tracker import Tracker, iou
@@ -229,6 +228,7 @@ class VisionSession:
         self.focus_key = None
         self.attempt = 0
         self.focus_streak = 0
+        self.last_idle_scan = -float("inf")
 
     def analyze(self, jpeg, cal, now, phase, allowed, round_id):
         geometry = cal["zones"]
@@ -254,9 +254,21 @@ class VisionSession:
             # single-corner reads. Never reuse predictions from an earlier frame.
             cal["_retry"] = self.attempt % 8 >= 5
             cal["_focus"] = next((z for z in zones if z["zone_id"] == target), None)
+            # A full preview scan is expensive on shared CPUs. While there is
+            # no legal card input, the GPU provides the intermediate previews.
+            sample = cal.get("_gpu")
+            if not allowed and phase != "PLAYER_TURN" and sample and 0 <= time.monotonic() - sample[0] <= .75:
+                if now - self.last_idle_scan < 4:
+                    cal["_quality_only"] = True
+                else:
+                    self.last_idle_scan = now
             if allowed and not cal["_retry"] and not awaiting_back(state):
                 from app.services.gpu_assist import confirmation_points
                 cal["_confirm"] = confirmation_points(cal.get("_gpu"),self.previous_indices,zones,target)
+                if cal["_confirm"]:
+                    from services.vision.tracker import center
+                    codes = {center(d["bbox_norm"]): d["card_code"] for d in self.previous_indices}
+                    cal["_expected"] = [codes[p] for p in cal["_confirm"]]
         result = process_frame(jpeg, cal)
         # Alternate a complete seat scan with at most one narrow confirmation.
         self.previous_indices = None if cal.get("_confirm") else result.detections
@@ -357,7 +369,31 @@ class VisionSession:
                     .where(BlackjackTable.id == table_id)
                     .with_for_update()
                 )
-                current = get_latest_round(db, table_id)
+                # Revalidate pairing, shoe, turn and pending duplicate together
+                # after acquiring the lock. Never commit from cached camera state.
+                from app.api.deps import ensure_utc
+                shoe_id = (select(Shoe.id).where(Shoe.table_id == table_id)
+                           .order_by(Shoe.created_at.desc(), Shoe.id.desc())
+                           .limit(1).correlate(None).scalar_subquery())
+                pending_copy_query = select(VisionEvent.id).where(
+                    VisionEvent.table_id == table_id, VisionEvent.round_id == Round.id,
+                    VisionEvent.zone_id == det["zone_id"], VisionEvent.card_code == det["card_code"],
+                    VisionEvent.status == "PENDING_REVIEW"
+                ).correlate(Round).exists()
+                row = db.execute(
+                    select(Round, Shoe, CameraPairing, pending_copy_query)
+                    .select_from(Round).join(Shoe, Shoe.id == shoe_id)
+                    .join(CameraPairing, CameraPairing.table_id == Round.table_id)
+                    .where(Round.table_id == table_id, CameraPairing.id == conn.pairing_id,
+                           CameraPairing.status == "ACTIVE")
+                    .order_by(Round.round_number.desc()).limit(1)
+                ).first()
+                if not row:
+                    break
+                current, shoe, pairing, pending_copy = row
+                expiry = ensure_utc(pairing.session_expires_at or pairing.expires_at)
+                if not expiry or expiry <= utcnow() or conn.closed_by_revoke:
+                    break
                 if (
                     not current
                     or current.id != self.round_id
@@ -395,15 +431,6 @@ class VisionSession:
                         needs_review=False,
                     )
                     continue
-                pending_copy = db.scalar(
-                    select(VisionEvent.id).filter_by(
-                        table_id=table_id,
-                        round_id=current.id,
-                        zone_id=det["zone_id"],
-                        card_code=det["card_code"],
-                        status="PENDING_REVIEW",
-                    )
-                )
                 if pending_copy:
                     self.tracker.resolve(det["track_id"], "PENDING_REVIEW")
                     det.update(emit=False, disposition="REVIEW", needs_review=True)
@@ -443,6 +470,7 @@ class VisionSession:
                     event=event,
                     actor_user_id=table.owner_id,
                     force_review=reason,
+                    locked_state=(shoe, current),
                     live_consensus=bool(det.get("consensus"))
                     and not any(
                         g.get("zone") == det["zone_id"] for g in result.glare_zones

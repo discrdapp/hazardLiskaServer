@@ -124,6 +124,8 @@ def test_ws_full_simulated_round_and_idempotency(ws_client: tuple[TestClient, Se
     with client.websocket_connect(f"/ws/tables/{table_id}") as ws:
         snap = ws.receive_json()
         assert snap["type"] == "TABLE_SNAPSHOT"
+        assert snap["payload"]["gpu_corners"] is True
+        assert snap["payload"]["table"]["viewer_is_host"] is True
         assert snap["payload"]["table"]["current_round"]["fsm_state"] == "INITIAL_DEAL"
         last_seq = snap["seq"]
 
@@ -178,6 +180,7 @@ def test_ws_full_simulated_round_and_idempotency(ws_client: tuple[TestClient, Se
             }
         )
         st = _recv_until(ws, "STATE_UPDATED")
+        assert st["payload"]["table"]["viewer_is_host"] is True
         assert st["payload"]["table"]["shoe"]["cards_dealt"] == 1
 
         # Re-send SAME eventId -> idempotent DUPLICATE_IGNORED (shoe count unchanged!)

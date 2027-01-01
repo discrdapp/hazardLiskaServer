@@ -438,6 +438,7 @@ def ingest_vision_detection(
     actor_user_id: str,
     force_review: str | None = None,
     live_consensus: bool = False,
+    locked_state: tuple[Shoe, Round] | None = None,
 ) -> IntakeResult:
     """Route a VisionDetectionEvent using idempotent eventId dedup and confidence thresholds."""
     # Idempotent eventId dedup against persisted VisionEvent rows.
@@ -493,8 +494,7 @@ def ingest_vision_detection(
             outbound_events=[("VISION_OVERLAY", overlay_payload)],
         )
 
-    shoe = get_latest_shoe(db, table.id)
-    current_round = get_latest_round(db, table.id)
+    shoe, current_round = locked_state or (get_latest_shoe(db, table.id), get_latest_round(db, table.id))
 
     can_commit, reason, message = _classify_reconciliation_reason(
         table=table,
@@ -542,6 +542,10 @@ def ingest_vision_detection(
                 hand_index=event.hand_index,
                 vision_event_id=ve.id,
             )
+            # Build under the table lock. Publish only after a successful commit.
+            db.flush()
+            table_detail = build_table_detail(db, table, locked_state=(shoe, current_round))
+            pending_list = list_pending_vision_events(db, table)
             db.commit()
         except (EngineError, InsufficientFundsError) as exc:
             db.rollback()
@@ -580,8 +584,6 @@ def ingest_vision_detection(
                 ],
             )
 
-        table_detail = build_table_detail(db, table)
-        pending_list = list_pending_vision_events(db, table)
         overlay_payload["disposition"] = "AUTO_ACCEPTED"
         overlay_payload["reason"] = "AUTO_ACCEPTED"
         return IntakeResult(

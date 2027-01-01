@@ -97,6 +97,15 @@ class LatestFrameSlot:
         self._event.set()
         return superseded
 
+    def freshest(self, selected: PendingCameraFrame) -> PendingCameraFrame:
+        # The context query can outlast several camera uploads.
+        if self._pending is None:
+            return selected
+        self.dropped_count += 1
+        latest, self._pending = self._pending, None
+        self._event.clear()
+        return latest
+
     async def get(self) -> PendingCameraFrame:
         while self._pending is None:
             self._event.clear()
@@ -142,6 +151,7 @@ class CameraConnection:
     glare_zones: list[dict[str, Any]] = field(default_factory=list)
     blur_score: float | None = None
     paused: bool = False
+    verification_timing: dict = field(default_factory=dict)
     gpu_sample: tuple[float,list] | None = None
     last_preview_relay_at: float = 0.0
     last_status_relay_at: float = 0.0
@@ -191,6 +201,7 @@ class CameraConnection:
             "width": self.width,
             "height": self.height,
             "inferenceMs": self.inference_ms,
+            "verification": self.verification_timing,
             "targetFps": self.target_fps,
             "droppedFrames": self.slot.dropped_count,
             "lastFrameSeq": self.last_frame_seq,

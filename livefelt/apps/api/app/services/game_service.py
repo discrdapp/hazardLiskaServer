@@ -562,39 +562,23 @@ def build_table_detail(
     table: BlackjackTable,
     *,
     viewer_user: User | None = None,
+    locked_state: tuple[Shoe, Round] | None = None,
 ) -> TableDetailResponse:
-    shoe = get_latest_shoe(db, table.id)
-    current_round = get_latest_round(db, table.id)
+    shoe, current_round = locked_state or (get_latest_shoe(db, table.id), get_latest_round(db, table.id))
     engine = load_engine(table, shoe, current_round)
 
-    owner_balance = db.execute(
-        select(Wallet.chip_balance).where(Wallet.user_id == table.owner_id)
-    ).scalar_one_or_none() or 0
-
-    viewer_balance: int | None = None
-    viewer_is_host = False
-    if viewer_user is not None:
-        viewer_is_host = can_deal(table, viewer_user)
-        if viewer_user.id == table.owner_id:
-            viewer_balance = int(owner_balance)
-        else:
-            vb = db.execute(
-                select(Wallet.chip_balance).where(Wallet.user_id == viewer_user.id)
-            ).scalar_one_or_none()
-            viewer_balance = int(vb) if vb is not None else 0
-
-    seat_rows = db.execute(
-        select(TableSeat)
-        .where(TableSeat.table_id == table.id)
-        .order_by(TableSeat.seat_id.asc())
-    ).scalars().all()
-    occupant_ids = [sr.occupant_user_id for sr in seat_rows if sr.occupant_user_id]
-    balance_map: dict[str, int] = {}
-    if occupant_ids:
-        for uid, bal in db.execute(
-            select(Wallet.user_id, Wallet.chip_balance).where(Wallet.user_id.in_(occupant_ids))
-        ).all():
-            balance_map[str(uid)] = int(bal)
+    seat_rows = db.scalars(
+        select(TableSeat).where(TableSeat.table_id == table.id).order_by(TableSeat.seat_id)
+    ).all()
+    ids = {table.owner_id, *(s.occupant_user_id for s in seat_rows if s.occupant_user_id)}
+    if viewer_user:
+        ids.add(viewer_user.id)
+    balance_map = {str(uid): int(bal) for uid, bal in db.execute(
+        select(Wallet.user_id, Wallet.chip_balance).where(Wallet.user_id.in_(ids))
+    )}
+    owner_balance = balance_map.get(table.owner_id, 0)
+    viewer_is_host = can_deal(table, viewer_user) if viewer_user else False
+    viewer_balance = balance_map.get(viewer_user.id, 0) if viewer_user else None
 
     table_seat_views = [
         TableSeatInfoView(

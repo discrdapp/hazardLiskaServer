@@ -236,6 +236,10 @@ async def table_websocket(websocket: WebSocket, table_id: str) -> None:
         if "dataUrl" in payload and websocket.query_params.get("frames") == "metadata":
             return {**payload, "dataUrl": ""}
         if dealer:
+            # Shared broadcasts lack viewer context. Project the authenticated
+            # role per socket so a bet or card cannot stop the dealer worker.
+            if "table" in payload:
+                return {**payload, "table": {**payload["table"], "viewer_is_host": True}}
             return payload
         if "table" in payload:
             return {**payload, "pending_events": [], "table": player_view(payload["table"], user_id)}
@@ -548,7 +552,8 @@ def _load_camera_calibration_payload(table_id: str, internal: bool = False, pair
                 "tableId": table_id,
                 "zones": zones,
                 "thresholds": thresholds,
-                **({"phase":latest_round.fsm_state if latest_round else "IDLE",
+                **({"validUntil":expiry.timestamp() if pairing_id else 0,
+                    "phase":latest_round.fsm_state if latest_round else "IDLE",
                     "state":(latest_round.state_json or {}) if latest_round else {},
                     "round_id":latest_round.id if latest_round else None} if internal else {}),
                 "targetFps": target_fps,
@@ -715,11 +720,21 @@ async def camera_websocket(websocket: WebSocket, table_id: str) -> None:
     vision = VisionSession()
 
     async def _frame_worker() -> None:
+        context = None
         next_preview = 0.0
+        revision, refresh_at = -1, 0.0
         try:
             while True:
                 pending = await conn.slot.get()
-                context = await asyncio.to_thread(_load_camera_calibration_payload, table_id, True, conn.pairing_id)
+                started = time.monotonic()
+                if conn.closed_by_revoke or hub.get_connection(table_id) is not conn:
+                    return
+                if (context is None or revision != bus.camera_revision(table_id)
+                        or time.monotonic() >= refresh_at or time.time() >= context[0]["validUntil"]):
+                    revision = bus.camera_revision(table_id)
+                    refresh_at = time.monotonic() + 0.85
+                    context = await asyncio.to_thread(_load_camera_calibration_payload, table_id, True, conn.pairing_id)
+                    pending = conn.slot.freshest(pending)
                 if context is None:
                     conn.closed_by_revoke = True
                     try:
@@ -731,15 +746,27 @@ async def camera_websocket(websocket: WebSocket, table_id: str) -> None:
                 cal_data, target_fps = context
                 conn.target_fps = target_fps
 
+                scan_start = time.monotonic()
                 try:
                     result, events = await asyncio.to_thread(vision.live, pending, conn, cal_data)
                 except Exception:
                     logger.exception("Vision frame failed for %s", table_id)
                     await conn.send_json({"type":"ERROR","message":"Frame analysis failed"})
                     continue
+                elapsed = time.monotonic()
+                committed = any(kind == "CARD_COMMITTED" for kind, _ in events)
+                conn.verification_timing = {
+                    "contextMs": round((scan_start-started)*1000),
+                    "scanMs": round(result.inference_ms),
+                    "otherMs": max(0, round((elapsed-scan_start)*1000-result.inference_ms)),
+                    "lastCommitMs": (round((elapsed-pending.received_at)*1000) if committed
+                                     else conn.verification_timing.get("lastCommitMs")),
+                }
                 diagnostics = {"mountShiftWarning":result.shifted, "warnings":result.warnings,
                                "zoneQuality":result.stats, "modelAvailable":available()}
                 for kind, data in events:
+                    if kind != "VISION_OVERLAY":
+                        context = None
                     await bus.publish(table_id, kind, data)
                 conn.slot.processed_count += 1
                 conn.inference_ms = result.inference_ms

@@ -230,7 +230,45 @@ def felt_bounds(frame, bounds):
             min(b,y+max(j+d for _,j,_,d in boxes)+dy))
 
 
-def detect_focus(detector, frame, zone, *, retry=False, confirm=None):
+def verify_indices(detector, frame, centers):
+    """Read fresh phone pixels at previously detected server indices.
+
+    Each tile has a safety margin. Reject ambiguous rows, movement and
+    seam crossings so an incomplete result cannot hide a prior card.
+    """
+    if not 1 <= len(centers) <= 4:
+        return None
+    h, w = frame.shape[:2]
+    tile = 96
+    radius = int(tile * max(w, h) / 1440)
+    if radius < 12:
+        return None
+    origins, patches = [], []
+    for nx, ny in centers:
+        x, y = round(nx*w), round(ny*h)
+        if x < radius or y < radius or x+radius > w or y+radius > h:
+            return None
+        origins.append((x-radius, y-radius))
+        patches.append(cv2.resize(frame[y-radius:y+radius, x-radius:x+radius], (tile, tile)))
+    width = tile * len(patches)
+    rows = detector.detect(np.concatenate(patches, axis=1), focus_size=width)
+    found = {}
+    for row in rows:
+        box = np.array(row["bbox_norm"]).reshape(2, 2) * [width, tile]
+        index = int(box[:,0].mean() // tile)
+        if not 0 <= index < len(patches):
+            return None
+        box[:,0] -= index * tile
+        if np.max(np.abs(box.mean(axis=0) - tile/2)) > tile * .16:
+            continue
+        if index in found or box.min() < 3 or box.max() > tile-3 or row["confidence"] < .55:
+            return None
+        raw = (box * (2*radius/tile) + origins[index]) / [w, h]
+        found[index] = {**row, "bbox_norm":raw.ravel().tolist()}
+    return [found[i] for i in range(len(patches))] if len(found)==len(patches) else None
+
+
+def detect_focus(detector, frame, zone, *, retry=False, confirm=None, expected=None):
     # Polygons live in oriented, pre-warp coordinates. Undo display transforms
     # and keep enough margin for both indices on a card near the boundary.
     points = np.array(zone["polygon_norm"], dtype=float)
@@ -250,6 +288,12 @@ def detect_focus(detector, frame, zone, *, retry=False, confirm=None):
         x,y,r,b = tight
     minimum = 224 if tight else 320
     if confirm and not retry:
+        verified = verify_indices(detector, frame, confirm) if expected else None
+        if verified and [d["card_code"] for d in verified] == expected:
+            return verified
+        if expected:
+            # Missing or ambiguous current evidence: redo the original seat scan.
+            return detect_focus(detector, frame, zone)
         # Only coordinates from the previous server inference can reach here.
         # Keep context on every side of each index. Never magnify a wide crop.
         margin = .07 * max(w,h)
@@ -275,10 +319,12 @@ def detect_focus(detector, frame, zone, *, retry=False, confirm=None):
 def detect_calibrated(detector, frame, calibration):
     """Run one inference on the visible tabletop, returning raw camera coordinates."""
     zones = calibration.get("zones") or []
+    if calibration.get("_quality_only") and os.getenv("VISION_LOW_CPU") == "1":
+        return []
     focus = calibration.get("_focus")
     if (focus and os.getenv("VISION_LOW_CPU") == "1" and isinstance(detector, ONNXServerDetector)
             and detector.dynamic and detector.w == detector.h == 640 and detector.stride == 32):
-        result = detect_focus(detector, frame, focus, retry=calibration.get("_retry", False), confirm=calibration.get("_confirm"))
+        result = detect_focus(detector, frame, focus, retry=calibration.get("_retry", False), confirm=calibration.get("_confirm"), expected=calibration.get("_expected"))
         if result is not None:
             return result
     corners = (calibration.get("thresholds") or {}).get("homographyCorners")
