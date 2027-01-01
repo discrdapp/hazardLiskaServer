@@ -213,7 +213,24 @@ def load_detector(path):
     raise ValueError("Expected .onnx or trusted .pt weights")
 
 
-def detect_focus(detector, frame, zone):
+def felt_bounds(frame, bounds):
+    """Trim empty dark felt. Include all plausible white faces, even overlapping ones."""
+    x,y,r,b = bounds
+    h,w = frame.shape[:2]
+    gray = cv2.cvtColor(frame[y:b,x:r], cv2.COLOR_BGR2GRAY)
+    mask = cv2.threshold(gray, 150, 255, cv2.THRESH_BINARY)[1]
+    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+    boxes = [cv2.boundingRect(c) for c in contours if cv2.contourArea(c) > .002*h*w]
+    if not boxes:
+        return None
+    dx,dy = int(.04*w),int(.04*h)
+    return (max(x,x+min(i for i,_,_,_ in boxes)-dx),
+            max(y,y+min(j for _,j,_,_ in boxes)-dy),
+            min(r,x+max(i+a for i,_,a,_ in boxes)+dx),
+            min(b,y+max(j+d for _,j,_,d in boxes)+dy))
+
+
+def detect_focus(detector, frame, zone, *, retry=False):
     # Polygons live in oriented, pre-warp coordinates. Undo display transforms
     # and keep enough margin for both indices on a card near the boundary.
     points = np.array(zone["polygon_norm"], dtype=float)
@@ -227,9 +244,15 @@ def detect_focus(detector, frame, zone):
     r, b = np.ceil(np.minimum(1, points.max(axis=0) + .035) * [w, h]).astype(int)
     if min(r-x,b-y) < 32 or (r-x)*(b-y) > .75*w*h:
         return None
-    # Maintain at least the full-table model's pixel density at each corner.
+    # Periodically bypass the light mask and increase detail for dim or missed cards.
+    tight = None if retry else felt_bounds(frame, (x,y,r,b))
+    if tight is not None:
+        x,y,r,b = tight
+    minimum = 224 if tight else 320
+    if retry:
+        minimum = 384
     edge = max(r-x,b-y)
-    size = min(640, max(320, int(np.ceil(640 * edge / max(w,h) / 32)) * 32))
+    size = min(640, max(minimum, int(np.ceil(640 * edge / max(w,h) / 32)) * 32))
     predictions = detector.detect(frame[y:b,x:r], focus_size=size)
     mapped = []
     for det in predictions:
@@ -245,7 +268,7 @@ def detect_calibrated(detector, frame, calibration):
     focus = calibration.get("_focus")
     if (focus and os.getenv("VISION_LOW_CPU") == "1" and isinstance(detector, ONNXServerDetector)
             and detector.dynamic and detector.w == detector.h == 640 and detector.stride == 32):
-        result = detect_focus(detector, frame, focus)
+        result = detect_focus(detector, frame, focus, retry=calibration.get("_retry", False))
         if result is not None:
             return result
     corners = (calibration.get("thresholds") or {}).get("homographyCorners")

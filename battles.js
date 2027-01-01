@@ -56,6 +56,7 @@ module.exports=async({app,db,broadcast,notify,boost,publishWins})=>{
   app.get('/my-battles/:userId',ownerOnly,route(async req=>({battles:await list({'users._id':req.params.userId,state:'finished','rolledSkins.0':{$exists:true},users:{$not:{$elemMatch:{$eq:null}}}})})))
   app.get('/battle/:id',route(async req=>{
     const {plan,...b}=await findBattle(req.params.id)
+    if(b.state==='ready')b.remainingMs=Math.max(0,b.startAt-Date.now())
     return b
   }))
   const player=async(id,cost)=>{
@@ -131,7 +132,7 @@ module.exports=async({app,db,broadcast,notify,boost,publishWins})=>{
       if(!row)return cancel(b)
       balance(u._id,row.balance)
     }
-    await history.updateOne({_id:b._id},{$set:{state:'ready',plan,startAt:Date.now()+3200}})
+    await history.updateOne({_id:b._id},{$set:{state:'ready',plan,startAt:Date.now()+3800}})
     signal(b)
   }
 

@@ -225,6 +225,9 @@ class VisionSession:
         self.glare = False
         self.had_tracks = False
         self.worker_seconds = 0.0
+        self.focus_key = None
+        self.attempt = 0
+        self.focus_streak = 0
 
     def analyze(self, jpeg, cal, now, phase, allowed, round_id):
         geometry = cal["zones"]
@@ -238,6 +241,15 @@ class VisionSession:
         zones = recognition_zones(geometry, state)
         if cal.get("_phone"):
             target = next_target(phase, state, allowed)
+            if phase == "PLAYER_TURN" and not allowed:
+                # Keep the active hand in view without running a full scan while deciding.
+                target = state.get("active_seat_id")
+            key = (round_id, phase, target, state.get("active_hand_index"), bool(allowed))
+            if key != self.focus_key:
+                self.focus_key, self.attempt = key, 0
+            # Give each crop consecutive observations to stabilize, including
+            # single-corner reads. Never reuse predictions from an earlier frame.
+            cal["_retry"] = self.attempt % 8 >= 5
             cal["_focus"] = next((z for z in zones if z["zone_id"] == target), None)
         result = process_frame(jpeg, cal)
         # The first JPEG after reconnect may contain a hand or an exposure
@@ -275,6 +287,17 @@ class VisionSession:
             settings,
             (result.width or 1) / (result.height or 1),
         )
+        if cal.get("_focus"):
+            # Keep the working scale while a new candidate accumulates votes.
+            # A previously dealt face must not prevent a retry for the next one.
+            progressing = any(
+                t["zone_id"] == target and t["disposition"] == "CANDIDATE"
+                and t["progress"] > 0 for t in overlays
+            )
+            self.focus_streak = self.focus_streak + 1 if progressing else 0
+            if not progressing or self.focus_streak >= 9:
+                self.attempt += 1
+                self.focus_streak = 0
         return result, overlays
 
     def live(self, pending, conn, cal):

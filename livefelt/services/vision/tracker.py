@@ -239,7 +239,8 @@ class Tracker:
             def match(t, zone=zone, code=code, box=box, anchors=anchors):
                 if t.zone != zone or (
                     t.state in ("COMMITTED", "REVIEW")
-                    and (t.code == "HIDDEN") != (code == "HIDDEN")
+                    and ((t.code == "HIDDEN") != (code == "HIDDEN")
+                         or (phase == "PLAYER_TURN" and dealt and t.code != code))
                 ):
                     return -1
                 dist = math.dist(center(box), center(t.box))
@@ -341,10 +342,14 @@ class Tracker:
                     track.separate_count = 0
                 if dealt <= visible and track.count:
                     track.separate_count += 1
-                if track.dual_count < 3 and track.separate_count < 9:
+                # On throttled hosts nine frames can take many seconds. Still
+                # require three independent reads, all old faces and elapsed time.
+                slow = cfg.get("_worker_seconds", 0) >= .45
+                separate = 3 if slow and now-track.start >= 1.2 and score >= auto else 9
+                if track.dual_count < 3 and track.separate_count < separate:
                     emit = False
                     progress = min(
-                        progress, max(track.dual_count / 3, track.separate_count / 9)
+                        progress, max(track.dual_count / 3, track.separate_count / separate)
                     )
             # Only the authoritative live camera enables this policy. Let a
             # marginal observation settle before opening a review.
