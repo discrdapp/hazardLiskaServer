@@ -306,6 +306,14 @@ class VisionSession:
                 for hand in seat["hands"]
                 for c in hand["cards"]
             ]
+        if cal.get("_phone"):
+            settings["_owned_faces"] = Counter(
+                (seat["seat_id"], c["card_code"]) for seat in state.get("seats", [])
+                for hand in seat["hands"] for c in hand["cards"]
+            )
+            settings["_owned_faces"].update(
+                ("DEALER", c["card_code"]) for c in state.get("dealer", {}).get("cards", [])
+            )
         witness = None
         if (phone and allowed and target in allowed and not cal.get("_confirm")
                 and not result.shifted and not any(g.get("zone")==target for g in result.glare_zones)):

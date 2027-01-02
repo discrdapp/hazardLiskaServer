@@ -64,7 +64,8 @@ def associate_faces(frame, detections):
         return detections
     h, w = frame.shape[:2]
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    mask = cv2.threshold(gray, 125, 255, cv2.THRESH_BINARY)[1]
+    white = np.percentile(gray[::4, ::4], 98)
+    mask = cv2.threshold(gray, min(125, max(35, int(white * .65))), 255, cv2.THRESH_BINARY)[1]
     result = [dict(d) for d in detections]
     for i, c in enumerate(
         cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
@@ -217,6 +218,21 @@ class Tracker:
         available = list(self.tracks)
         output = []
         candidates = collapse(detections, zones, cfg, aspect)
+        # Each dealt card may expose two indices. A fresh track alone is
+        # insufficient evidence for a duplicate, especially on touching cards.
+        for (owner, label), count in cfg.get("_owned_faces", {}).items():
+            matches = [d for d in candidates if d["zone_id"] == owner and d["card_code"] == label]
+            if len(matches) <= count:
+                continue
+            supported_faces = [d for d in matches if d["confidence"] >= review]
+            outlines = {d["outline"] for d in supported_faces if d["outline"] is not None}
+            indices = sum(1 + int(d.get("second_score", 0) >= review and d.get("paired", False))
+                          for d in supported_faces)
+            if len(outlines) <= count and indices <= 2 * count:
+                # Re-evaluate on every frame, so revealing a third index can
+                # still trigger a legitimate multi-deck review.
+                keep = sorted(matches, key=lambda d: (-d["confidence"], not d.get("paired")))[:count]
+                candidates = [d for d in candidates if d not in matches or d in keep]
         dealt = Counter(cfg.get("_dealt_faces", ()))
         visible = Counter(
             d["card_code"]

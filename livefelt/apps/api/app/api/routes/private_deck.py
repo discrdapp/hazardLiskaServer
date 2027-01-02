@@ -17,13 +17,31 @@ from app.services.camera_hub import get_camera_hub
 from services.vision.detector import ONNXServerDetector
 
 router = APIRouter(prefix="/vision/deck", tags=["vision"])
-DIGEST = "59db252d06be7d2dfd5691ef10154fd96c672dfc82ffcc21b9bd1897afc8ba77"
-PREVIOUS = "ac95a6a322dc6558d247510813aafed5614ee8e18dd3b3817e850d6ed517e9aa"
+DIGEST = "8e6ad0378d4006b1e555dd522cb4340f89b25bc15e97001e468ca975a0e6eaeb"
+PREVIOUS = "59db252d06be7d2dfd5691ef10154fd96c672dfc82ffcc21b9bd1897afc8ba77"
 SIZE = 9735822
 CHUNK = SIZE // 3
-UPLOAD_HASH = "936523a9d2a379df0993726da46f6ade1a441b8da0a9d41fa0108872eaa6ac1b"
-EXPIRES = 1798910095
-NAME = "deck-v3.onnx"
+UPLOAD_HASH = "524bff616e91bce8458a0264084fcdd4026c72ad6ac9eca2c7af734483a1095b"
+EXPIRES = 1798911071
+NAME = "deck-v4.onnx"
+BACK_HASH = "daf86f9c992bb091b1ad01702b22d8134a4e78818be7fae0b455c32b1c52e8f1"
+BACK_SIZE = 6128
+SPLIT = 3064
+
+
+def load_backs(data):
+    import io
+    import numpy as np
+    from services.vision import card_back
+
+    if len(data) != BACK_SIZE or hashlib.sha256(data).hexdigest() != BACK_HASH:
+        raise ValueError("Invalid back classifiers")
+    models = {}
+    for suffix, payload in ((".back.npz", data[:SPLIT]), (".back.partial.npz", data[SPLIT:])):
+        with np.load(io.BytesIO(payload), allow_pickle=False) as archive:
+            models[suffix] = tuple(archive[k] for k in ("mean","std","w","b"))
+    card_back.private_models = models
+    card_back.personal_model.cache_clear()
 
 
 def valid(data, *, previous=False):
@@ -33,7 +51,7 @@ def valid(data, *, previous=False):
 def install(data, settings, *, persist=False, previous=False):
     if not valid(data, previous=previous) or (previous and persist):
         raise ValueError("Invalid deck artifact")
-    name = "deck-v2.onnx" if previous else NAME
+    name = "deck-v3.onnx" if previous else NAME
     target = settings.resolved_model_path.with_name(name)
     target.parent.mkdir(parents=True, exist_ok=True)
     from tempfile import NamedTemporaryFile
@@ -61,11 +79,14 @@ def restore(settings):
     try:
         with get_engine().connect() as conn:
             data = conn.scalar(text("SELECT weights FROM vision_decks WHERE digest=:id"), {"id":DIGEST})
+            backs = conn.scalar(text("SELECT weights FROM vision_decks WHERE digest=:id"), {"id":BACK_HASH})
             previous = data is None
             if previous:
                 data = conn.scalar(text("SELECT weights FROM vision_decks WHERE digest=:id"), {"id":PREVIOUS})
         if data is not None:
             install(data, settings, previous=previous)
+        if backs is not None:
+            load_backs(backs)
     except Exception:
         frame_processor.logger.warning("Private deck unavailable, retaining default detector")
 
@@ -77,6 +98,20 @@ async def upload(request: Request, settings=Depends(get_settings)):
     if (not settings.hazard_identity_url or time.time() >= EXPIRES
             or not hmac.compare_digest(digest,UPLOAD_HASH)):
         raise HTTPException(403)
+    if request.headers.get("content-length") == str(BACK_SIZE):
+        data = await request.body()
+        if hashlib.sha256(data).hexdigest() != BACK_HASH:
+            raise HTTPException(422)
+        def save_back():
+            with get_engine().begin() as conn:
+                conn.execute(text("INSERT INTO vision_decks (digest, weights) VALUES (:id, :blob)"),
+                             {"id": BACK_HASH, "blob": data})
+                load_backs(data)
+        try:
+            await asyncio.to_thread(save_back)
+        except IntegrityError:
+            raise HTTPException(409) from None
+        return {"installed":"back-v4"}
     if settings.resolved_model_path.name == NAME:
         raise HTTPException(409)
     if request.headers.get("content-length") != str(SIZE):
@@ -100,7 +135,7 @@ def download(part:int, table=Depends(get_owned_table), user=Depends(get_current_
             or not get_camera_hub().get_connection(table.id)):
         raise HTTPException(403)
     path = settings.resolved_model_path
-    if part not in range(3) or path.name not in (NAME,"deck-v2.onnx") or not path.is_file():
+    if part not in range(3) or path.name not in (NAME,"deck-v3.onnx") or not path.is_file():
         raise HTTPException(404)
     with path.open("rb") as model:
         model.seek(part*CHUNK)

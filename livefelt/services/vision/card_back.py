@@ -21,6 +21,13 @@ def awaiting_back(state):
     )
 
 
+def normalize_light(gray):
+    white = float(np.percentile(gray[::3, ::3], 98))
+    if 30 <= white < 160:
+        return cv2.convertScaleAbs(gray, alpha=min(4.0, 205 / white))
+    return gray
+
+
 def features(face):
     """Local contrast and spatial frequencies of the printed mesh."""
     patch = face[22:118, 18:82].astype(np.float32)
@@ -51,9 +58,14 @@ def support(model, vector):
     return float(1 / (1 + np.exp(-score)))
 
 
+private_models = {}
+
+
 @lru_cache(maxsize=2)
 def personal_model(suffix=".back.npz"):
     model_path = os.environ.get("MODEL_PATH")
+    if suffix in private_models:
+        return private_models[suffix]
     if model_path:
         path = Path(model_path).with_suffix(suffix)
         if path.is_file():
@@ -151,6 +163,7 @@ def detect_back(frame, zones, detections):
         return None
     h, w = frame.shape[:2]
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    gray = normalize_light(gray)
     model = personal_model()
     candidates = []
     # A touching upcard can merge the outer white contours. Look for
