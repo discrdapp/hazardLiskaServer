@@ -621,3 +621,44 @@ def test_admin_lobby_and_claim(test_env, monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda url, **kw: httpx.Response(
         200, request=httpx.Request("POST", url), json={"id": "a"*24, "dealer": False}))
     assert client.get(table + "/history").status_code == 403
+
+def test_private_deck_is_pinned_persistent_and_dealer_only(test_env, monkeypatch):
+    from app.api.routes import private_deck as deck, ws
+    from app.api.deps import get_current_user, get_owned_table
+    from types import SimpleNamespace
+    import hashlib
+
+    client, settings = test_env
+    url = "/api/v1/vision/deck/"
+    assert client.get(url+"t/0").status_code == 401
+    assert client.get(url+"t/0", headers={"X-Camera-Session-Token":"test"}).status_code == 403
+    settings.hazard_identity_url = "http://localhost/identity"
+    data = b"abc123xyz"
+    monkeypatch.setattr(deck,"SIZE",len(data))
+    monkeypatch.setattr(deck,"CHUNK",3)
+    monkeypatch.setattr(deck,"DIGEST",hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(deck,"UPLOAD_HASH",hashlib.sha256(b"local-test").hexdigest())
+    monkeypatch.setattr(deck,"EXPIRES",1e12)
+    monkeypatch.setattr(deck,"ONNXServerDetector",lambda path:SimpleNamespace())
+    monkeypatch.setattr(deck.frame_processor,"detector",None)
+    headers = {"X-Deck-Install":"local-test"}
+    assert client.put(url+"install",content=data).status_code==403
+    assert client.put(url+"install",headers=headers,content=b"123456789").status_code==422
+    assert client.put(url+"install",headers=headers,content=data).status_code==200
+    assert client.put(url+"install",headers=headers,content=data).status_code==409
+    settings.model_path=str(settings.resolved_model_path.with_name("default.onnx"))
+    deck.restore(settings)
+    assert settings.resolved_model_path.read_bytes()==data
+    assert deck.frame_processor.detector.seat_min_edge==384
+    user=SimpleNamespace(id="u",role="PLAYER",hazard_id="external")
+    client.app.dependency_overrides[get_current_user]=lambda:user
+    client.app.dependency_overrides[get_owned_table]=lambda:SimpleNamespace(id="t")
+    monkeypatch.setattr(deck,"get_camera_hub",lambda:SimpleNamespace(get_connection=lambda _: True))
+    assert client.get(url+"t/0").status_code==403
+    user.role="ADMIN"
+    assert client.get(url+"t/0").status_code==403
+    monkeypatch.setattr(ws,"dealer_connected",lambda table,uid: (table,uid)==("t","u"))
+    replies=[client.get(url+f"t/{i}") for i in range(3)]
+    assert b"".join(r.content for r in replies)==data
+    assert all("no-store" in r.headers["cache-control"] for r in replies)
+    assert client.get(url+"t/3").status_code==404

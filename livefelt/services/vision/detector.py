@@ -306,6 +306,7 @@ def detect_focus(detector, frame, zone, *, retry=False, confirm=None, expected=N
     if retry:
         minimum = 384
     edge = max(r-x,b-y)
+    minimum = max(minimum, getattr(detector, "seat_min_edge", 0))
     size = min(640, max(minimum, int(np.ceil(640 * edge / max(w,h) / 32)) * 32))
     predictions = detector.detect(frame[y:b,x:r], focus_size=size)
     mapped = []

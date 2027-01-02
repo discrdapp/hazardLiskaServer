@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.auth import me_router, router as auth_router
+from app.api.routes.private_deck import router as deck_router, restore
 from app.api.routes.camera import router as camera_router
 from app.api.routes.system import router as system_router
 from app.api.routes.tables import router as tables_router
@@ -27,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         from app.services.frame_processor import configure_detector
         configure_detector(cfg.resolved_model_path)
+        restore(cfg)
         bus = get_event_bus(cfg)
         await bus.start()
         from app.services.round_clock import run_clock
@@ -63,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     prefix = cfg.api_prefix.rstrip("/")
+    app.include_router(deck_router, prefix=prefix)
     app.include_router(system_router, prefix=prefix)
     app.include_router(auth_router, prefix=prefix)
     app.include_router(me_router, prefix=prefix)

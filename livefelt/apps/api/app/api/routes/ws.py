@@ -93,6 +93,10 @@ async def _expire_presence(key, marker):
         logger.exception("Could not release disconnected player's seats")
 
 
+def dealer_connected(table_id, user_id):
+    return bool(_presence.get((table_id,user_id)))
+
+
 def _connected(key, queue):
     _presence.setdefault(key, set()).add(queue)
 
