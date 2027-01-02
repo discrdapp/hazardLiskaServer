@@ -231,7 +231,7 @@ class VisionSession:
         self.detail_passes = 0
         self.last_idle_scan = -float("inf")
 
-    def analyze(self, jpeg, cal, now, phase, allowed, round_id):
+    def analyze(self, jpeg, cal, now, phase, allowed, round_id, *, phone=None):
         geometry = cal["zones"]
         if self.geometry != geometry:
             self.tracker = Tracker()
@@ -306,6 +306,30 @@ class VisionSession:
                 for hand in seat["hands"]
                 for c in hand["cards"]
             ]
+        witness = None
+        if (phone and allowed and target in allowed and not cal.get("_confirm")
+                and not result.shifted and not any(g.get("zone")==target for g in result.glare_zones)):
+            # Lazy decode only for an otherwise eligible pair, never queue a JPEG.
+            known = Counter(
+                c["card_code"] for seat in state.get("seats",[]) if seat["seat_id"] == target
+                for hand in seat["hands"] for c in hand["cards"]
+            )
+            if target == "DEALER":
+                known = Counter(c["card_code"] for c in state.get("dealer",{}).get("cards",[])
+                                if c["card_code"] != "HIDDEN")
+
+            def witness(zone, boxes, code, threshold):
+                from app.services.gpu_assist import phone_witness
+                from services.vision.tracker import projected
+                if zone != target or code in known:
+                    return False
+                seen = {d["card_code"] for d in result.detections
+                        if d["confidence"] >= .55 and projected(d["bbox_norm"],zones)[0]==target}
+                if seen - set(known) != {code} or (len(boxes)==1 and not set(known) <= seen):
+                    return False
+                check = phone_witness(*phone, result.image, settings.get("debounceMs",500)/1000)
+                return check is not None and check(boxes,code,threshold)
+
         overlays = self.tracker.step(
             result.detections,
             zones,
@@ -314,6 +338,7 @@ class VisionSession:
             allowed,
             settings,
             (result.width or 1) / (result.height or 1),
+            witness=witness,
         )
         if cal.get("_focus"):
             # Keep the working scale while a new candidate accumulates votes.
@@ -347,6 +372,7 @@ class VisionSession:
             phase,
             allowed_zones(phase, state),
             cal["round_id"],
+            phone=(conn, pending),
         )
         if initial and tracks and self.round_id:
             with get_session_factory()() as db:

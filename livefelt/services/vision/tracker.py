@@ -170,6 +170,7 @@ def collapse(detections, zones, settings, aspect):
                 old.update(
                     bbox_norm=merged,
                     top=mid_box,
+                    raw_pair=(old["bbox_norm"], box),
                     paired=True,
                     second_score=current["confidence"],
                     zone_id=mid_zone,
@@ -205,7 +206,7 @@ class Tracker:
     def __init__(self):
         self.tracks = []
 
-    def step(self, detections, zones, phase, now, allowed, settings=None, aspect=1.0):
+    def step(self, detections, zones, phase, now, allowed, settings=None, aspect=1.0, *, witness=None):
         cfg = settings or {}
         frames = max(1, int(cfg.get("debounceFrames", cfg.get("temporal_frames", 5))))
         seconds = max(0.001, float(cfg.get("debounceMs", 500)) / 1000)
@@ -334,6 +335,18 @@ class Tracker:
                     ),
                 )
             )
+            # A fresh full seat scan may stand alone only with two server-read
+            # indices or a separate tile read, plus temporal evidence from the phone.
+            fast = (
+                witness is not None and eligible and not locked and not track.review
+                and code != "HIDDEN" and code not in dealt and code == track.code
+                and track.count == 1 and len(track.votes) == 1 and score >= max(auto, .80)
+                and (not det.get("paired") or det["second_score"] >= max(review, .60))
+                and visible[code] == 1 and dealt <= visible
+                and witness(zone, det.get("raw_pair",(det["bbox_norm"],)), code, max(auto,.80))
+            )
+            if fast:
+                progress = 1
             emit = eligible and not locked and progress >= 1 and score >= review
             # One exposed index can change labels when an existing card moves.
             # Require the old faces alongside it, or two agreeing new indices.
@@ -346,7 +359,7 @@ class Tracker:
                 # require three independent reads, all old faces and elapsed time.
                 slow = cfg.get("_worker_seconds", 0) >= .45
                 separate = 3 if slow and now-track.start >= 1.2 and score >= auto else 9
-                if track.dual_count < 3 and track.separate_count < separate:
+                if not fast and track.dual_count < 3 and track.separate_count < separate:
                     emit = False
                     progress = min(
                         progress, max(track.dual_count / 3, track.separate_count / separate)

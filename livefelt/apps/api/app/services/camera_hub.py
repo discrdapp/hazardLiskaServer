@@ -97,6 +97,10 @@ class LatestFrameSlot:
         self._event.set()
         return superseded
 
+    def peek(self) -> PendingCameraFrame | None:
+        """Read the latest replacement without consuming the next scan."""
+        return self._pending
+
     def freshest(self, selected: PendingCameraFrame) -> PendingCameraFrame:
         # The context query can outlast several camera uploads.
         if self._pending is None:
@@ -152,6 +156,7 @@ class CameraConnection:
     blur_score: float | None = None
     paused: bool = False
     verification_timing: dict = field(default_factory=dict)
+    gpu_stable: tuple[float,list] | None = None
     gpu_sample: tuple[float,list] | None = None
     last_preview_relay_at: float = 0.0
     last_status_relay_at: float = 0.0

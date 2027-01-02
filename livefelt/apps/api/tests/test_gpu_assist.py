@@ -1,4 +1,5 @@
 import time
+import cv2
 from types import SimpleNamespace
 import pytest
 import numpy as np
@@ -119,3 +120,68 @@ def test_rechecks_are_bounded_and_each_needs_new_evidence(monkeypatch):
     assert not run(5,b"gone")
     assert not run(6,b"new")[0]["emit"]
     assert calls[-1]==(b"new",False)
+
+
+@pytest.mark.parametrize("problem", [
+    None, "motion", "one hint", "old frame", "short interval", "replay",
+    "low", "single", "single verified", "wrong tile", "wrong label", "not dealer", "glare", "off target", "bad flags"
+])
+def test_one_scan_requires_real_phone_evidence(monkeypatch, problem):
+    from app.services import live_vision
+    from app.services.frame_processor import FrameProcessResult
+    from app.services.camera_hub import LatestFrameSlot
+
+    now = time.monotonic()
+    img = np.full((600,800,3), 220, np.uint8)
+    for x,y in [(160,120),(240,210)]:
+        cv2.putText(img, "K", (x-10,y+10), cv2.FONT_HERSHEY_SIMPLEX, .9, (5,5,5), 3)
+    def frame(seq, at):
+        return SimpleNamespace(frame_seq=seq, orientation_deg=0, received_at=at,
+                               jpeg_bytes=cv2.imencode(".jpg", img)[1].tobytes())
+    original = frame(1,now-(.1 if problem=="short interval" else .7))
+    image = cv2.imdecode(np.frombuffer(original.jpeg_bytes,np.uint8),1)
+    if problem!="replay":
+        img[:20,:20] = 100
+    if problem=="motion":
+        img[180:240,210:270] = 220
+    conn = SimpleNamespace(gpu_sample=None,slot=LatestFrameSlot())
+    conn.slot.put(frame(2,now-(.5 if problem=="old frame" else .01)))
+    flags = [True,problem!="one hint"] if problem!="bad flags" else [1,1]
+    accept_points(conn,{"type":"GPU_CORNERS","points":[[.2,.2],[.3,.35]],"stable":flags},
+                  problem!="not dealer")
+    rows = [
+        dict(card_code="KD",confidence=.94,bbox_norm=[.18,.17,.22,.23]),
+        dict(card_code="8S" if problem=="wrong label" else "KD",
+             confidence=.51 if problem=="low" else .83,bbox_norm=[.28,.32,.32,.38])]
+    if problem in ("single","single verified","wrong tile"):
+        from app.services import frame_processor
+        from services.vision.detector import ONNXServerDetector
+        class Tile(ONNXServerDetector):
+            def __init__(self):
+                self.w = self.h = 640
+                self.stride = 32
+                self.dynamic = True
+            def detect(self, frame, focus_size):
+                assert frame.shape[:2] == (96,96)
+                return [dict(card_code="KD" if problem!="wrong tile" else "4S",
+                             confidence=.91,bbox_norm=[.3,.3,.7,.7])] if problem!="single" else []
+        monkeypatch.setattr(frame_processor,"detector",Tile())
+        rows = rows[:1]
+    def scan(jpeg,cal):
+        result = FrameProcessResult(800,600,len(jpeg),True,0)
+        result.image = image
+        result.detections = rows[:1] if problem=="single" else rows
+        if problem=="glare":
+            result.glare_zones = [{"zone":"PLAYER_1"}]
+        return result
+    monkeypatch.setattr(live_vision,"process_frame",scan)
+    session = live_vision.VisionSession()
+    state = {"seats":[{"active":True,"seat_id":"PLAYER_1","hands":[{"cards":[]}]}]}
+    cal = {"_phone":True,"state":state,"zones":[ZONE],"thresholds":{}}
+    def run():
+        allowed = {"DEALER"} if problem=="off target" else {"PLAYER_1"}
+        return session.analyze(original.jpeg_bytes,cal,original.received_at,
+                               "INITIAL_DEAL",allowed,"r",phone=(conn,original))[1]
+    assert [r["card_code"] for r in run() if r["emit"]] == (["KD"] if problem in (None,"single verified") else [])
+    if not problem:
+        assert not any(r["emit"] for r in run())
