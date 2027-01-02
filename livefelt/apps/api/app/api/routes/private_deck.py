@@ -17,22 +17,24 @@ from app.services.camera_hub import get_camera_hub
 from services.vision.detector import ONNXServerDetector
 
 router = APIRouter(prefix="/vision/deck", tags=["vision"])
-DIGEST = "ac95a6a322dc6558d247510813aafed5614ee8e18dd3b3817e850d6ed517e9aa"
+DIGEST = "59db252d06be7d2dfd5691ef10154fd96c672dfc82ffcc21b9bd1897afc8ba77"
+PREVIOUS = "ac95a6a322dc6558d247510813aafed5614ee8e18dd3b3817e850d6ed517e9aa"
 SIZE = 9735822
 CHUNK = SIZE // 3
-UPLOAD_HASH = "1218904f91e7ba58dab64838fc317fd2fedd6068e9a243f66d0934f7a66e7032"
-EXPIRES = 1798908668
-NAME = "deck-v2.onnx"
+UPLOAD_HASH = "936523a9d2a379df0993726da46f6ade1a441b8da0a9d41fa0108872eaa6ac1b"
+EXPIRES = 1798910095
+NAME = "deck-v3.onnx"
 
 
-def valid(data):
-    return len(data) == SIZE and hashlib.sha256(data).hexdigest() == DIGEST
+def valid(data, *, previous=False):
+    return len(data) == SIZE and hashlib.sha256(data).hexdigest() == (PREVIOUS if previous else DIGEST)
 
 
-def install(data, settings, *, persist=False):
-    if not valid(data):
+def install(data, settings, *, persist=False, previous=False):
+    if not valid(data, previous=previous) or (previous and persist):
         raise ValueError("Invalid deck artifact")
-    target = settings.resolved_model_path.with_name(NAME)
+    name = "deck-v2.onnx" if previous else NAME
+    target = settings.resolved_model_path.with_name(name)
     target.parent.mkdir(parents=True, exist_ok=True)
     from tempfile import NamedTemporaryFile
     with NamedTemporaryFile(dir=target.parent, suffix=".onnx", delete=False) as tmp:
@@ -49,7 +51,7 @@ def install(data, settings, *, persist=False):
     finally:
         path.unlink(missing_ok=True)
     frame_processor.detector = candidate
-    settings.model_path = str(Path(settings.model_path).with_name(NAME))
+    settings.model_path = str(Path(settings.model_path).with_name(name))
 
 
 def restore(settings):
@@ -59,8 +61,11 @@ def restore(settings):
     try:
         with get_engine().connect() as conn:
             data = conn.scalar(text("SELECT weights FROM vision_decks WHERE digest=:id"), {"id":DIGEST})
+            previous = data is None
+            if previous:
+                data = conn.scalar(text("SELECT weights FROM vision_decks WHERE digest=:id"), {"id":PREVIOUS})
         if data is not None:
-            install(data, settings)
+            install(data, settings, previous=previous)
     except Exception:
         frame_processor.logger.warning("Private deck unavailable, retaining default detector")
 
@@ -95,7 +100,7 @@ def download(part:int, table=Depends(get_owned_table), user=Depends(get_current_
             or not get_camera_hub().get_connection(table.id)):
         raise HTTPException(403)
     path = settings.resolved_model_path
-    if part not in range(3) or path.name != NAME or not path.is_file():
+    if part not in range(3) or path.name not in (NAME,"deck-v2.onnx") or not path.is_file():
         raise HTTPException(404)
     with path.open("rb") as model:
         model.seek(part*CHUNK)
