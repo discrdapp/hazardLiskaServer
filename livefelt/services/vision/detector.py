@@ -240,7 +240,7 @@ def verify_indices(detector, frame, centers):
         return None
     h, w = frame.shape[:2]
     tile = 96
-    radius = int(tile * max(w, h) / 1440)
+    radius = int(tile * max(w, h) / 1920)
     if radius < 12:
         return None
     origins, patches = [], []
@@ -282,18 +282,18 @@ def detect_focus(detector, frame, zone, *, retry=False, confirm=None, expected=N
     r, b = np.ceil(np.minimum(1, points.max(axis=0) + .035) * [w, h]).astype(int)
     if min(r-x,b-y) < 32 or (r-x)*(b-y) > .75*w*h:
         return None
+    if confirm and expected and not retry:
+        verified = verify_indices(detector, frame, confirm)
+        if verified and [d["card_code"] for d in verified] == expected:
+            return verified
+        # Ambiguous, missing or moved: fall through to a complete seat read.
+        confirm = None
     # Periodically bypass the light mask and increase detail for dim or missed cards.
     tight = None if retry else felt_bounds(frame, (x,y,r,b))
     if tight is not None:
         x,y,r,b = tight
     minimum = 224 if tight else 320
     if confirm and not retry:
-        verified = verify_indices(detector, frame, confirm) if expected else None
-        if verified and [d["card_code"] for d in verified] == expected:
-            return verified
-        if expected:
-            # Missing or ambiguous current evidence: redo the original seat scan.
-            return detect_focus(detector, frame, zone)
         # Only coordinates from the previous server inference can reach here.
         # Keep context on every side of each index. Never magnify a wide crop.
         margin = .07 * max(w,h)

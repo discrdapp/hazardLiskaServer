@@ -34,12 +34,12 @@ def diagnose(frame, zones, thresholds, reference=None, *, focus_zones=None):
         x, y, bw, bh = cv2.boundingRect(points)
         mask = np.zeros((bh, bw), np.uint8)
         cv2.fillPoly(mask, [points - np.int32([x, y])], 1)
-        inside = mask.astype(bool)
-        if not inside.any():
+        if not cv2.countNonZero(mask):
             continue
         roi = np.s_[y : y + bh, x : x + bw]
-        fraction = float(np.mean(white[roi][inside] > 0))
-        sharpness = round(float(lap[roi][inside].var()), 2)
+        fraction = cv2.mean(white[roi], mask=mask)[0] / 255.0
+        _, std = cv2.meanStdDev(lap[roi], mask=mask)
+        sharpness = round(float(std[0, 0]) ** 2, 2)
         name = z["zone_id"]
         stats.append(
             {"zone": name, "glarePct": round(100 * fraction, 2), "sharpness": sharpness}

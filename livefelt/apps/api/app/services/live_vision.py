@@ -228,6 +228,7 @@ class VisionSession:
         self.focus_key = None
         self.attempt = 0
         self.focus_streak = 0
+        self.detail_passes = 0
         self.last_idle_scan = -float("inf")
 
     def analyze(self, jpeg, cal, now, phase, allowed, round_id):
@@ -249,10 +250,13 @@ class VisionSession:
             key = (round_id, phase, target, state.get("active_hand_index"), bool(allowed))
             if key != self.focus_key:
                 self.focus_key, self.attempt = key, 0
+                self.detail_passes = self.focus_streak = 0
                 self.previous_indices = None
             # Give each crop consecutive observations to stabilize, including
             # single-corner reads. Never reuse predictions from an earlier frame.
-            cal["_retry"] = self.attempt % 8 >= 5
+            # A large recovery scan must not turn into a long burst when
+            # the previous card is the only one visible.
+            cal["_retry"] = self.attempt % 6 == 5
             cal["_focus"] = next((z for z in zones if z["zone_id"] == target), None)
             # A full preview scan is expensive on shared CPUs. While there is
             # no legal card input, the GPU provides the intermediate previews.
@@ -262,16 +266,20 @@ class VisionSession:
                     cal["_quality_only"] = True
                 else:
                     self.last_idle_scan = now
-            if allowed and not cal["_retry"] and not awaiting_back(state):
+            if allowed and (not cal["_retry"] or self.focus_streak) and not awaiting_back(state):
                 from app.services.gpu_assist import confirmation_points
                 cal["_confirm"] = confirmation_points(cal.get("_gpu"),self.previous_indices,zones,target)
                 if cal["_confirm"]:
                     from services.vision.tracker import center
                     codes = {center(d["bbox_norm"]): d["card_code"] for d in self.previous_indices}
                     cal["_expected"] = [codes[p] for p in cal["_confirm"]]
+                    cal["_retry"] = False
         result = process_frame(jpeg, cal)
-        # Alternate a complete seat scan with at most one narrow confirmation.
-        self.previous_indices = None if cal.get("_confirm") else result.detections
+        # Only extend rechecks while a server candidate is actively gaining
+        # votes. Re-read all pixels on each pass, rescan the seat at least
+        # every fourth observation and immediately after a turn change.
+        self.detail_passes = self.detail_passes + 1 if cal.get("_confirm") else 0
+        self.previous_indices = result.detections
         # The first JPEG after reconnect may contain a hand or an exposure
         # transition. Freeze a median baseline, never learn later mount drift.
         if len(self.initial_samples) < 5 and cal.get("reference") is not None:
@@ -314,6 +322,8 @@ class VisionSession:
                 t["zone_id"] == target and t["disposition"] == "CANDIDATE"
                 and t["progress"] > 0 for t in overlays
             )
+            if self.detail_passes >= 3 or (self.detail_passes and not progressing):
+                self.previous_indices = None
             self.focus_streak = self.focus_streak + 1 if progressing else 0
             if not progressing or self.focus_streak >= 9:
                 self.attempt += 1

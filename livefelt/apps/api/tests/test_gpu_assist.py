@@ -96,3 +96,26 @@ def test_wrong_label_retries_full_phone_scan():
             return []
     assert detect_focus(Model(),np.zeros((800,1000,3),np.uint8),ZONE,
                         confirm=[(.2,.2)],expected=["AC"]) == []
+
+
+def test_rechecks_are_bounded_and_each_needs_new_evidence(monkeypatch):
+    from app.services import live_vision
+    from app.services.frame_processor import FrameProcessResult
+    calls = []
+    def scan(jpeg, cal):
+        calls.append((jpeg, bool(cal.get("_confirm"))))
+        return FrameProcessResult(800, 600, 0, True, 0,
+                                  detections=[] if jpeg==b"gone" else PRIOR)
+    monkeypatch.setattr(live_vision,"process_frame",scan)
+    session = live_vision.VisionSession()
+    state = {"seats":[{"active":True,"seat_id":"PLAYER_1","hands":[{"cards":[]}]}]}
+    def run(i, jpeg):
+        cal = {"_phone":True,"_gpu":(time.monotonic(),[[.2,.2]]),
+               "state":state,"zones":[ZONE],"thresholds":{"debounceFrames":9,"debounceMs":3000}}
+        return session.analyze(jpeg,cal,i*.1,"INITIAL_DEAL",{"PLAYER_1"},"r")[1]
+    for i in range(5):
+        assert not run(i,bytes([i]))[0]["emit"]
+    assert [flag for _,flag in calls] == [False,True,True,True,False]
+    assert not run(5,b"gone")
+    assert not run(6,b"new")[0]["emit"]
+    assert calls[-1]==(b"new",False)
